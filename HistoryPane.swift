@@ -98,23 +98,21 @@ struct HistoryPane: View {
 
     private func graph(_ selected: CarReading, _ first: CarReading, _ last: CarReading) -> some View {
         let points = journey.points
-        var group = 0
-        let runs = points.indices.map { i -> Int in
-            if i > 0 && points[i].at.timeIntervalSince(points[i-1].at) > 600 { group += 1 }
-            return group
-        }
-        let lo=max(0, floor((points.map(\.soc).min() ?? 0)/5)*5-5)
-        let hi=min(100,ceil((points.map(\.soc).max() ?? 100)/5)*5+5)
+        let plot=journey.chart
+        let values=plot.map {points[$0.index].soc}
+        let lo=max(0, floor((values.min() ?? 0)/5)*5-5)
+        let hi=min(100,ceil((values.max() ?? 100)/5)*5+5)
         let padding: TimeInterval = first.at == last.at ? 60 : 0
         return Chart {
-            ForEach(points.indices, id: \.self) { i in
-                AreaMark(x:.value("时间",points[i].at), yStart:.value("下界",lo), yEnd:.value("电量",points[i].soc),series:.value("区间",runs[i]))
+            ForEach(plot, id: \.index) { mark in
+                let i=mark.index
+                AreaMark(x:.value("时间",points[i].at), yStart:.value("下界",lo), yEnd:.value("电量",points[i].soc),series:.value("区间",mark.run))
                     .foregroundStyle(LinearGradient(colors:[mint.opacity(0.24),mint.opacity(0.01)],startPoint:.top,endPoint:.bottom))
                 LineMark(x: .value("记录时间", points[i].at), y: .value("电量", points[i].soc),
-                         series: .value("区间", runs[i]))
+                         series: .value("区间", mark.run))
                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(mint)
-                    .symbol(.circle).symbolSize(points.count < 14 ? 22 : 0)
+                    .symbol(.circle).symbolSize(mark.showDot ? 22 : 0)
             }
             RuleMark(x: .value("选中时间", selected.at))
                 .foregroundStyle(mint.opacity(0.55))
@@ -210,7 +208,7 @@ struct HistoryPane: View {
                 .foregroundStyle(active ? mint : .primary).contentShape(Rectangle())
             }.buttonStyle(.plain)
             HStack {
-                Text(row.excluded ? "已排除" : row.eligible ? "已计入估算" : "未达采样条件").foregroundStyle(quiet)
+                Text(row.excluded ? "已排除" : (row.rejection ?? "已计入估算")).foregroundStyle(quiet)
                 Spacer()
                 if row.eligible || row.excluded {
                     Button(row.excluded ? "恢复" : "排除") { toggle(row.id) }

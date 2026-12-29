@@ -18,6 +18,7 @@ if target.exists():
     shutil.rmtree(target)
 target.mkdir()
 shutil.copy2(root/'Runtime/phone_client.py',target)
+shutil.copy2(root/'Runtime/owner_control.py',target)
 shutil.copy2(root/'Collector/LICENSE.zeekr-ha-integration.txt',target)
 # The developer cache is owner-only. The signed bundle must also be readable
 # after installation under a different system user. Copy only verified sources.

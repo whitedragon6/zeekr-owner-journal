@@ -51,6 +51,24 @@ struct VehicleSpec: Equatable {
 @MainActor final class DriveStore: ObservableObject {
     private let feed=OwnerFeed()
     @Published private(set) var connected=false
+    @Published private(set) var revision=0
+    var automaticChecks:Bool {connected && !isDemo && !hasPair && phoneHistory && phoneLinked && !phoneNeedsLogin}
+    var frames:[TelemetryFrame] {synced?.frames ?? []}
+    var matchedFrame:TelemetryFrame? {
+        guard let frame=synced?.frames?.last,let last=latest,frame.at==last.at,
+              frame["chargeLevel"]==last.soc,frame["odometer"]==last.odometer else {return nil}
+        return frame
+    }
+    var remoteClimate:(at:Date,on:Bool)? {
+        guard let value=synced?.remoteClimate,let frame=matchedFrame else {return nil}
+        return (frame.at,value)
+    }
+    var detailNote:String? {synced?.signals?.isEmpty==true ? "同次上报存在冲突":nil}
+    var roadSignal:Bool {
+        guard !isDemo,let last=latest,let fields=synced?.signals,
+              (0...900).contains(Date().timeIntervalSince(last.at)) else {return false}
+        return fields.isEmpty || (fields["speed"] ?? 0)>0 || (fields["gearAutoStatus"] ?? 0) != 0
+    }
     @Published private(set) var syncing=false
     @Published private(set) var syncError:String?
     @Published private(set) var hasPair=false
@@ -62,8 +80,10 @@ struct VehicleSpec: Equatable {
     @Published private(set) var phoneChecked:Date?
     @Published private(set) var phoneRetryAt:Date?
     @Published private(set) var phoneDurationMS:Int?
+    @Published private(set) var phoneChecks=[PhoneCheck]()
     private(set) var phoneUnchanged=false
     private var retryOnReconnect=false
+    private(set) var phoneInterval:TimeInterval=30
     var phoneSMSAllowedAt:Date {PhoneFeed.smsAllowedAt}
     let phoneAvailable=PhoneFeed.available
     var phoneHistory:Bool {record.synced?.vehicle.hasPrefix("phone-")==true}
@@ -90,7 +110,7 @@ struct VehicleSpec: Equatable {
         return "已同步 · "+car.at.formatted(date:.omitted,time:.shortened)
     }
 
-    private func storeBatch(_ batch:OwnerBatch, switchSource:Bool=false) throws {
+    private func storeBatch(_ batch:OwnerBatch, switchSource:Bool=false,missed:Date?=nil) async throws {
         guard journalLoaded,UIApplication.shared.isProtectedDataAvailable else {throw VehicleLinkError.storage}
         if let previous=record.synced,previous.vehicle==batch.vehicle,previous.issued==batch.issued {return}
         let old=record
@@ -108,24 +128,37 @@ struct VehicleSpec: Equatable {
             }
             let starting=record.synced==nil
             record.synced=try SyncedVehicle(batch:batch,previous:record.synced,now:Date())
+            if let missed {record.synced?.lastQueueGap=missed}
             if starting {record.ignored=[];record.arrivals=nil}
-            try JSONEncoder().encode(record).write(to:cache,options:[.atomic,.completeFileProtection])
-        } catch {record=old;throw error}
+            if switchSource {
+                try JSONEncoder().encode(record).write(to:cache,options:[.atomic,.completeFileProtection])
+            }
+        } catch {
+            record=old
+            if batch.vehicle.hasPrefix("phone-"),case OwnerFeed.Issue.clock=error {throw PhoneIssue.delayed}
+            throw error
+        }
+        if !switchSource {
+            let vehicle=record.synced
+            record=old
+            try await saveCapture {$0.synced=vehicle}
+        }
         if old.synced?.vehicle != batch.vehicle {picked=nil}
         UserDefaults.standard.set(true,forKey:"automaticVehicle")
         updateModel()
         updateWeb()
     }
 
-    private func attach(_ batch:OwnerBatch,spec:VehicleSpec) throws {
+    private func attach(_ batch:OwnerBatch,spec:VehicleSpec) async throws {
         let old=record
         do {
             try prepareJournal()
-            try storeBatch(batch,switchSource:true)
+            try await storeBatch(batch,switchSource:true)
         } catch {
             if isDemo {record=old; journalLoaded=false;photo=nil;updateModel();UserDefaults.standard.removeObject(forKey:"automaticVehicle")}
             throw error
         }
+        revision &+= 1
         startPersonal()
         saveVehicle(spec)
         connected=true;pendingShot=false;lastError=nil;syncError=nil
@@ -147,7 +180,7 @@ struct VehicleSpec: Equatable {
         do {
             guard try await phoneFeed.snapshot()==nil else {throw PhoneIssue.busy}
             let batch=try await feed.pair(folder:folder,code:code)
-            do {try attach(batch,spec:spec)}
+            do {try await attach(batch,spec:spec)}
             catch {try await feed.unpair();throw error}
             hasPair=true;phoneChecked=nil;phoneDurationMS=nil;phoneRetryAt=nil;phoneUnchanged=false
             return true
@@ -191,9 +224,14 @@ struct VehicleSpec: Equatable {
     private func finishPhone(_ index:Int,spec:VehicleSpec) async throws -> Bool {
         if !isDemo {try prepareJournal()}
         let state=try await phoneFeed.select(index,expected:phoneLabel)
-        do {try attach(state.batch(since:nil),spec:spec)}
+        do {
+            try Task.checkCancellation()
+            try await attach(state.batch(since:nil),spec:spec)
+        }
         catch {try await phoneFeed.confirm(false);throw error}
         try await phoneFeed.confirm(true)
+        phoneChecks=state.recent ?? []
+        phoneInterval=state.foregroundInterval(now:Date())
         phoneChoices=[];phoneLinked=true;phoneNeedsLogin=false
         phoneChecked=latest?.checked;phoneDurationMS=state.lastDurationMS;phoneRetryAt=nil;phoneUnchanged=false;retryOnReconnect=false
         PhoneRefresh.schedule()
@@ -210,16 +248,20 @@ struct VehicleSpec: Equatable {
         syncing=true;defer {syncing=false}
         do {
             try await phoneFeed.unlink()
+            CommuteNotices.disconnect()
+            revision &+= 1
             PhoneRefresh.cancel()
-            phoneLinked=false;phoneNeedsLogin=false;phoneChoices=[];connected=false;syncError=nil
+            phoneLinked=false;phoneNeedsLogin=false;phoneChoices=[];connected=false;syncError=nil;phoneChecks=[];phoneInterval=30
             phoneChecked=nil;phoneDurationMS=nil;phoneRetryAt=nil;phoneUnchanged=false;retryOnReconnect=false
         } catch {syncFailure(error)}
     }
 
-    private func mergePhone(_ state:PhoneState) throws {
+    private func mergePhone(_ state:PhoneState) async throws {
         guard let sample=state.queue.last,let current=latest,let saved=record.synced,
               state.label==saved.vehicle else {throw PhoneIssue.different}
+        if phoneChecks != (state.recent ?? []) {phoneChecks=state.recent ?? []}
         phoneDurationMS=state.lastDurationMS
+        phoneInterval=state.foregroundInterval(now:Date())
         let point=sample.point
         guard point.checked > (phoneChecked ?? current.checked) else {return}
         if point.at < current.at {throw PhoneIssue.delayed}
@@ -227,10 +269,13 @@ struct VehicleSpec: Equatable {
         // doesn't need an entire journal rewrite or a new energy calculation.
         let same=point.at==current.at && point.soc==current.soc && point.range==current.range &&
             point.odometer==current.odometer && sample.cabin_c==saved.cabin && sample.tyres_kpa==saved.tyres &&
-            sample.signals==saved.signals
-        if !same {try storeBatch(state.batch(since:current.at))}
+            sample.signals==saved.signals && sample.remoteClimate==saved.remoteClimate && saved.frames?.last != nil
+        if !same {try await storeBatch(state.batch(since:current.at),missed:state.missed(since:current.at))}
         phoneChecked=point.checked
         phoneUnchanged=point.at==current.at
+        if automaticChecks,!phoneUnchanged,CommuteNotices.isWatching,let frame=matchedFrame {
+            await CommuteNotices.observe(shortTrips,profile:comparisonProfile,frame:frame,now:Date())
+        }
     }
 
     func networkRestored() {
@@ -240,7 +285,7 @@ struct VehicleSpec: Equatable {
         }
     }
 
-    func refreshAfterControl(started:Date) async {
+    func refreshAfterControl() async {
         guard !isDemo,phoneLinked,connected,!phoneNeedsLogin,let id=synced?.vehicle else {return}
         // A foreground check might still be finalising. Wait for it, then
         // reuse its result through the same cooldown and one-flight gate.
@@ -249,20 +294,22 @@ struct VehicleSpec: Equatable {
         }
         guard !syncing,id==synced?.vehicle,phoneLinked,connected,!phoneNeedsLogin,
               UIApplication.shared.applicationState == .active else {return}
-        if let checked=phoneChecked,checked<=started {
+        if let checked=phoneChecked {
             let wait=PhoneState.controlDelay(last:checked,now:Date())
             if wait>0 {do {try await Task.sleep(for:.seconds(wait))} catch {return}}
         }
         guard !Task.isCancelled,!syncing,id==synced?.vehicle,phoneLinked,connected,!phoneNeedsLogin,
               UIApplication.shared.applicationState == .active else {return}
-        await refreshOwner(manual:true)
+        await refreshOwner(manual:true,afterControl:true)
     }
 
-    func refreshOwner(manual:Bool=true,networkReturned:Bool=false) async {
+    func refreshOwner(manual:Bool=true,networkReturned:Bool=false,afterControl:Bool=false,cacheOnly:Bool=false) async {
         if networkReturned {retryOnReconnect=true}
         guard !syncing, !Task.isCancelled else {return}
         if !manual && phoneNeedsLogin {return}
         syncing=true
+        let reconnected=retryOnReconnect && !cacheOnly
+        if reconnected {retryOnReconnect=false}
         defer {
             syncing=false
             if retryOnReconnect && phoneLinked && connected && !networkReturned && UIApplication.shared.applicationState == .active {
@@ -284,33 +331,41 @@ struct VehicleSpec: Equatable {
                 }
                 phoneLinked=true;phoneNeedsLogin=state.needsLogin
                 connected = !phoneNeedsLogin
-                let reconnected=retryOnReconnect
-                retryOnReconnect=false
-                try mergePhone(state)
+                try await mergePhone(state)
                 if state.needsLogin {throw PhoneIssue.auth}
-                if let next=try await phoneFeed.fetch(manual:manual,networkReturned:reconnected) {
-                    try mergePhone(next)
+                if cacheOnly {
+                    if let issue=state.lastFailure {throw issue}
+                } else if let next=try await phoneFeed.fetch(manual:manual,networkReturned:reconnected,source:afterControl ? .control:nil) {
+                    try await mergePhone(next)
                 }
                 phoneRetryAt=nil
             } else {
-                phoneLinked=false;phoneNeedsLogin=false
+                phoneLinked=false;phoneNeedsLogin=false;phoneChecks=[]
                 retryOnReconnect=false
                 connected=hasPair && !isDemo && automatic && !phoneHistory
                 guard connected else {return}
-                try storeBatch(try await feed.fetch())
+                try await storeBatch(try await feed.fetch())
             }
             syncError=nil
         } catch is CancellationError {return}
         catch {
             guard !Task.isCancelled else {return}
             if phoneLinked,let state=try? await phoneFeed.snapshot() {
+                phoneInterval=30
+                if state.authorized {phoneChecks=state.recent ?? []}
                 phoneRetryAt = !state.needsLogin && state.retryAfter>Date() ? state.retryAfter : nil
+            } else if (error as? PhoneIssue) == .storage && UIApplication.shared.isProtectedDataAvailable && !hasPair {
+                // The user can explicitly clear an unreadable session without
+                // deleting the journal or signing in to a second account.
+                phoneLinked=true;phoneNeedsLogin=false;connected=false
+                PhoneRefresh.cancel()
             }
             syncFailure(error)
         }
     }
 
     func unlinkOwner() async {
+        revision &+= 1
         guard !syncing else {return}
         syncing=true
         defer {syncing=false}
@@ -322,6 +377,7 @@ struct VehicleSpec: Equatable {
 
     func forgetAutomaticHistory() {
         guard !syncing,!hasPair,!connected,!phoneLinked,!phoneHistory,automatic,journalLoaded else {return}
+        revision &+= 1
         let old=record
         record.synced=nil
         record.ignored=[];record.arrivals=nil
@@ -342,6 +398,9 @@ struct VehicleSpec: Equatable {
         do {try persist();arrivalLog=log}
         catch {record.arrivals=old;bookError="复盘记录未保存。"}
     }
+    @Published private(set) var shortTrips=ShortTripCheck(journey:Journey([]),frames:[],gap:nil,now:Date(),capacity:VehicleSpec.example.kWh)
+    private(set) var commuteProfile=CommuteProfile(months:[])
+    private(set) var comparisonProfile=CommuteProfile(months:[])
     @Published var consumption = EnergyModel(months:[])
     @Published private(set) var scenes=DrivingScenes(months:[])
     @Published private(set) var importedTrips = [ReportRecord]()
@@ -356,10 +415,12 @@ struct VehicleSpec: Equatable {
     var capacityText:String {vehicle.amount}
 
     func saveVehicle(_ next:VehicleSpec) {
-        guard !isDemo, next != vehicle else {return}
-        if let rate=importedRate {importedRate=rate * next.kWh / capacity}
+        guard !isDemo else {return}
         UserDefaults.standard.set([next.model,next.amount],forKey:"owner.vehicle")
+        guard next != vehicle else {return}
+        if let rate=importedRate {importedRate=rate * next.kWh / capacity}
         vehicle=next
+        updateCommute()
         updateWeb()
     }
     @Published var journey = Journey([])
@@ -379,8 +440,15 @@ struct VehicleSpec: Equatable {
     private var portrait: URL { directory.appending(path:"portrait.jpg") }
     var latest: CarReading? { journey.points.last }
     var localReading: CarReading? { isDemo ? nil : latest }
+    var measuredEstimate:(rate:Double,measuredWeight:Double)? {
+        let reference=consumption.driving.flatMap { value -> Double? in
+            guard consumption.drivingTests>=3,(5...150).contains(value) else {return nil}
+            return capacity/value
+        }
+        return journey.estimate(reference:reference)
+    }
     var rate:Double? {
-        if let rate=journey.suggestedRate {return rate}
+        if let estimate=measuredEstimate {return estimate.rate}
         if let manualRate {return manualRate}
         if let importedRate {return importedRate}
         if consumption.drivingTests>=3, let dynamic=consumption.driving, (5...150).contains(dynamic) {return capacity/dynamic}
@@ -389,6 +457,9 @@ struct VehicleSpec: Equatable {
     }
     var basis:String {
         if isDemo {return "模拟行驶区间 · 仅供演示"}
+        if let estimate=measuredEstimate,estimate.measuredWeight<1 {
+            return "月报 + 实测 · \(journey.eligibleCount) 段"
+        }
         if journey.eligibleCount==1 {return "仅 1 段实测 · 仅供参考"}
         if journey.eligibleCount>0 {return "个人实测 · \(journey.eligibleCount) 段"}
         if manualRate != nil {return "本机手动校准"}
@@ -468,11 +539,42 @@ struct VehicleSpec: Equatable {
             consumption=next
             scenes=DrivingScenes(months:next.months)
         }
+        updateCommute()
+    }
+    func updateCommute() {
+        let now=Date()
+        let checked=ShortTripCheck(journey:journey,frames:frames,gap:synced?.lastQueueGap,now:now,capacity:capacity)
+        let weather=CommuteNotices.days
+        commuteProfile=CommuteProfile(months:consumption.months,weather:weather,observations:checked.observations)
+        comparisonProfile=CommuteProfile(months:consumption.months,weather:weather,observations:checked.observations,
+                                         before:now.addingTimeInterval(-14*86400))
+        shortTrips=checked
     }
     private func persist() throws {
         if isDemo {return}
         guard journalLoaded, UIApplication.shared.isProtectedDataAvailable else {throw VehicleLinkError.storage}
         try JSONEncoder().encode(record).write(to:cache, options:[.atomic,.completeFileProtection])
+        journalWrites &+= 1
+    }
+
+    private var journalWrites=0
+    // Encode the large, frequently written snapshot off the main actor. Only
+    // replace the file after checking for edits that landed during encoding.
+    private func saveCapture(_ apply:(inout JournalFile)->Void) async throws {
+        while true {
+            let version=journalWrites
+            var next=record
+            apply(&next)
+            let bytes=try await Task.detached(priority:.userInitiated) { [next] in
+                try JSONEncoder().encode(next)
+            }.value
+            guard journalLoaded,UIApplication.shared.isProtectedDataAvailable else {throw VehicleLinkError.storage}
+            if journalWrites != version {continue}
+            try bytes.write(to:cache,options:[.atomic,.completeFileProtection])
+            journalWrites &+= 1
+            record=next
+            return
+        }
     }
     var savedReports:[ReportRecord] {
         (record.energyMonths ?? []).map(ReportRecord.init) + importedTrips
@@ -499,9 +601,10 @@ struct VehicleSpec: Equatable {
         }
     }
     func toggle(_ id:String) {
+        let saved=record.ignored
         if record.ignored.contains(id){record.ignored.remove(id)}else{record.ignored.insert(id)}
-        updateModel()
-        do {try persist()} catch {lastError="未能保存区间选择。"}
+        do {try persist();updateModel();updateWeb()}
+        catch {record.ignored=saved;bookError="未能保存区间选择，已保留原设置。"}
     }
 
     private func startPersonal() {
@@ -546,11 +649,81 @@ struct VehicleSpec: Equatable {
             let km=Double(travel[(i/7+n)%4][i%7]+(i*11+n*3)%12)
             let eff=[0.232,0.214,0.207,0.165,0.187,0.199,0.226,0.189][n-1]
             let energy=(km*eff*10).rounded()/10.0
-            return ReportDay(day:i,km:km,minutes:(km*1.9).rounded(),moving:energy,stationary:Double(3+(i*17+n*7)%14)/10)
+            return ReportDay(day:i,km:km,minutes:(km*(km<=50 ? 2.8:1.9)).rounded(),moving:energy,stationary:Double(3+(i*17+n*7)%14)/10)
         }
         let km=daily.compactMap{$0.km}.reduce(0,+),drive=daily.compactMap{$0.moving}.reduce(0,+)
         let e=drive+daily.compactMap{$0.stationary}.reduce(0,+)
-        let details=MonthDetail(trips:64+n*2,hours:(km*1.9/6).rounded()/10,farthest:85,longest:2.1,moving:drive,charges:5,daily:daily)
+        let details=MonthDetail(trips:64+n*2,hours:(daily.compactMap(\.minutes).reduce(0,+)/6).rounded()/10,farthest:85,longest:2.1,moving:drive,charges:5,daily:daily)
         return EnergyMonth(month:date,distance:km,energy:e,dynamic:(drive*1000/km).rounded()/10,partial:false,detail:details)
+    }
+}
+
+extension DriveStore {
+    func reviewControl(_ action:OwnerAction) async throws -> OwnerReview {
+        guard automaticChecks,let label=synced?.vehicle else {throw OwnerIssue.connect}
+        let start=revision
+        for _ in 0..<50 where syncing {try await Task.sleep(for:.milliseconds(100))}
+        guard !syncing,revision==start else {throw OwnerIssue.retry}
+        try Task.checkCancellation()
+        await refreshOwner(manual:true,afterControl:true)
+        try Task.checkCancellation()
+        guard automaticChecks,revision==start,synced?.vehicle==label else {throw OwnerIssue.connect}
+        guard syncError==nil,let frame=matchedFrame else {throw OwnerIssue.retry}
+        guard detailNote==nil else {throw OwnerIssue.conflict}
+        return try await phoneFeed.review(action,label:label,reported:frame.at,revision:revision)
+    }
+}
+
+extension DriveStore {
+    func position() async throws -> VehiclePoint {
+        guard automaticChecks,let label=synced?.vehicle else {throw VehicleLinkError.unpaired}
+        let before=revision
+        for _ in 0..<100 where syncing {try await Task.sleep(for:.milliseconds(100))}
+        guard !syncing,automaticChecks,before==revision else {throw VehicleLinkError.cancelled}
+        syncing=true
+        defer {syncing=false}
+        do {
+            if let last=try await phoneFeed.snapshot()?.queue.last?.point.checked {
+                let delay=PhoneState.controlDelay(last:last,now:Date())
+                if delay>0 {try await Task.sleep(for:.seconds(delay))}
+            }
+            try Task.checkCancellation()
+            guard before==revision,automaticChecks,UIApplication.shared.applicationState == .active
+            else {throw VehicleLinkError.cancelled}
+            let (updated,point)=try await phoneFeed.position(label:label)
+            guard before==revision,automaticChecks,!Task.isCancelled,UIApplication.shared.applicationState == .active
+            else {throw VehicleLinkError.cancelled}
+            try await mergePhone(updated)
+            syncError=nil
+            guard let point,point.at==latest?.at else {throw VehicleLinkError.empty}
+            return point
+        } catch let issue as PhoneIssue {
+            syncFailure(issue)
+            throw issue == .network ? VehicleLinkError.offline:VehicleLinkError.expired
+        }
+    }
+}
+
+// Background checks may compare available samples, never issue a second
+// vehicle request or write to the foreground journal.
+extension DriveStore {
+    static func checkBackgroundCommute(_ state:PhoneState) async {
+        guard CommuteNotices.isWatching,state.authorized,!state.needsLogin,!Task.isCancelled,
+              let last=state.queue.last,last.signals?["gearAutoStatus"]==0,last.signals?["speed"]==0,
+              let values=UserDefaults.standard.stringArray(forKey:"owner.vehicle"),
+              values.count==2,let spec=VehicleSpec(values[0],values[1]) else {return}
+        let file=URL.applicationSupportDirectory.appending(path:"Owner/journal.json")
+        guard let data=try? Data(contentsOf:file),
+              let saved=try? JSONDecoder().decode(JournalFile.self,from:data),let synced=saved.synced,
+              synced.vehicle==state.label,let tail=synced.readings.last,tail.at<last.point.at,
+              state.missed(since:tail.at)==nil,let batch=try? state.batch(since:tail.at),
+              let joined=try? SyncedVehicle(batch:batch,previous:synced,now:Date()) else {return}
+        let now=Date()
+        let history=Journey(Array(joined.readings.suffix(10080)),excluding:saved.ignored)
+        let check=ShortTripCheck(journey:history,frames:joined.frames ?? [],gap:joined.lastQueueGap,now:now,capacity:spec.kWh)
+        let profile=CommuteProfile(months:EnergyModel(months:saved.energyMonths ?? []).months,weather:CommuteNotices.days,
+                                   observations:check.observations,before:now.addingTimeInterval(-14*86400))
+        guard state.authorized else {return}
+        await CommuteNotices.observe(check,profile:profile,frame:last.frame,now:now)
     }
 }

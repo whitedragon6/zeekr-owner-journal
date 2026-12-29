@@ -10,20 +10,28 @@ enum PhoneRefresh {
     static func register() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier:name,using:nil) { task in
             let work=Task {
+                // Request the next slot before opening protected data. A transient
+                // keychain error must not end the background chain.
+                submit()
                 do {
                     guard let state=try await PhoneFeed.shared.snapshot(), state.authorized,!state.needsLogin else {
+                        cancel()
                         task.setTaskCompleted(success:true);return
                     }
-                    submit()
                     try Task.checkCancellation()
-                    let latest=try await PhoneFeed.shared.fetch(manual:false)
-                    if !Task.isCancelled,let latest,latest.authorized {
-                        UserDefaults.standard.set(Date(),forKey:checkedKey)
+                    let latest=try await PhoneFeed.shared.fetch(manual:false,source:.background)
+                    if !Task.isCancelled,let latest,latest.authorized,latest.binding==state.binding,
+                       latest.queue.last?.checked != state.queue.last?.checked {
+                        if let last=latest.recent?.first,last.source == .background,last.issue==nil {
+                            UserDefaults.standard.set(last.at,forKey:checkedKey)
+                        }
                         NotificationCenter.default.post(name:changed,object:nil)
+                        await DriveStore.checkBackgroundCommute(latest)
                     }
                     task.setTaskCompleted(success:!Task.isCancelled)
                 } catch {
                     if case PhoneIssue.auth = error {cancel()}
+                    if !Task.isCancelled {NotificationCenter.default.post(name:changed,object:nil)}
                     task.setTaskCompleted(success:false)
                 }
             }
@@ -35,8 +43,12 @@ enum PhoneRefresh {
             // Replacing an earlier request on every app switch postpones it.
             if pending.contains(where:{$0.identifier==name}) {return}
             Task {
-                guard let s=try? await PhoneFeed.shared.snapshot(),s.authorized,!s.needsLogin else {return}
-                submit()
+                do {
+                    guard let s=try await PhoneFeed.shared.snapshot(),s.authorized,!s.needsLogin else {return}
+                    submit()
+                } catch {
+                    if UserDefaults.standard.string(forKey:PhoneState.receipt) != nil {submit()}
+                }
             }
         }
     }

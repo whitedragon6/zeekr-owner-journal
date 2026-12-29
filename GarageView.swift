@@ -474,10 +474,10 @@ struct GarageHero:View {
         if store.syncing {return "读取中"}
         if store.syncError != nil {return "同步异常"}
         guard let at=store.latest?.at else {return "等待上报"}
-        let short=at.formatted(.dateTime.hour(.twoDigits(amPM:.omitted)).minute())
+        let short=at.formatted(.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))
         let today=Calendar.current.isDateInToday(at)
         let stamp=today ? short : at.formatted(.dateTime.month(.defaultDigits).day())+" "+short
-        if store.phoneLinked && store.phoneUnchanged {return "已查 · "+stamp+" 上报"}
+        if store.phoneLinked && store.phoneUnchanged && !store.stale {return "已查 · "+stamp+" 上报"}
         return stamp+(store.stale ? " · 旧数据":" · 上报")
     }
     private var header:some View {
@@ -494,7 +494,7 @@ struct GarageHero:View {
             Button(action:sync) {
                 TimelineView(.periodic(from:.now,by:60)) { _ in
                     Label(quickStamp,
-                          systemImage:store.isDemo ? "play.circle":(store.latest != nil && store.stale ? "clock.badge.exclamationmark":"internaldrive"))
+                          systemImage:store.isDemo ? "play.circle":(store.latest != nil && store.stale ? "clock.badge.exclamationmark":"clock"))
                     .font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.horizontal,10).frame(height:40).garageGlass()
                 }

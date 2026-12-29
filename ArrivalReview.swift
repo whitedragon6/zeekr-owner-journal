@@ -71,6 +71,9 @@ struct ArrivalArchive: Codable, Equatable {
             guard point.soc <= previous.soc else { pause = "途中电量有回升，无法确认是否补电。"; return }
             guard b - base <= plan.targetKM + plan.tolerance else { pause = "实际里程已超过计划范围。"; return }
             if b > a {
+                guard (lastMove ?? start).soc-previous.soc < 2-1e-8 else {
+                    pause="停放时电量下降较多，无法单独核对行驶用电。";return
+                }
                 guard point.at >= plan.started,
                       point.at.timeIntervalSince(lastMove?.at ?? start.at) <= 600
                 else { pause = "行程中断，无法确定这段计划的终点。"; return }

@@ -31,8 +31,11 @@ def artifact(name, url, digest):
     if not cache.exists():
         with tempfile.TemporaryDirectory(dir=CACHE) as stage:
             tmp = Path(stage) / name
-            subprocess.run(['curl', '-qfsSL', '--retry', '2', '--max-time', '240', '--proto', '=https',
+            subprocess.run(['curl', '-qfsSL', '--retry', '2', '--retry-all-errors',
+                            '--connect-timeout', '20', '--max-time', '240', '--proto', '=https',
                             '--proto-redir', '=https', url, '-o', tmp], check=True)
+            if not tmp.is_file():
+                raise RuntimeError('下载未完成，请检查网络后重试 ' + name)
             if hashlib.sha256(tmp.read_bytes()).hexdigest() != digest:
                 raise ValueError('SHA-256 mismatch: ' + name)
             tmp.replace(cache)

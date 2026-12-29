@@ -69,6 +69,10 @@ struct SceneView: View {
         VStack(alignment:.leading,spacing:10) {
             Label("估算依据",systemImage:"function").font(.headline)
             Text(store.basis)
+            if let error=store.journey.dropMAE {
+                LabeledContent("实测回测 · \(store.journey.reviewed) 段",value:String(format:"平均差 %.1f 个百分点",error))
+                Text("用实际里程和之前的合格行程回测，统计合格区间内的电量降幅误差。").font(.footnote).foregroundStyle(.secondary)
+            }
             Text("本机按每下降 1% 可行驶的公里数折算。普通月报和单次行程缺少逐日动静态拆分，无法还原演示里的温区曲线。")
                 .font(.footnote).foregroundStyle(.secondary)
         }.sceneCard()
@@ -113,6 +117,10 @@ struct SceneView: View {
             }
             if let motion {
                 LabeledContent("折合百公里",value:number(motion*100/km)+" kWh").font(.subheadline)
+                let sample=profile.distanceChecks[group]
+                if store.isDemo,sample.n>=8 {
+                    Text("日行 "+DrivingScenes.distances[group]+" km · "+String(sample.n)+" 天逐月回测，平均绝对误差 "+number(sample.mae,2)+" kWh/天。").font(.footnote).foregroundStyle(.secondary)
+                }
                 Text(store.isDemo ? "按一天内所有行程估计。电量按标称 \(store.capacityText) kWh 折算，不含静态用电。":"按 \(store.capacityText) kWh 标称容量折算。综合电耗或实测区间可能包含停放用电。")
                     .font(.caption).foregroundStyle(.secondary)
                 if store.isDemo {

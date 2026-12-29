@@ -73,49 +73,102 @@ struct DuoPartPanel:View {
     }
 }
 
-struct DuoChargeCard:View {
-    let signals:DuoSignals
-    let points:[CarReading]
-    private var samples:[CarReading] {
-        guard let last=points.last else {return []}
-        return Array(points.suffix(360).filter{last.at.timeIntervalSince($0.at)<=7200 && $0.at<=last.at})
+struct LiveChargeTime: View {
+    let signals: DuoSignals
+    let capacity:Double
+    let segment: ChargingObservation.Segment?
+
+    private func duration(_ minutes: Int) -> String {
+        if minutes < 1 { return "不足 1 分钟" }
+        return minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时" + (minutes % 60 > 0 ? " \(minutes % 60) 分" : "")
     }
-    private var timeLabel:String {
-        guard let m=signals.remainingMinutes else {return "未提供"}
-        return m<60 ? "\(m) 分钟":"\(m/60) 小时"+(m%60>0 ? " \(m%60) 分钟":"")
+
+    private func time(_ date: Date) -> String {
+        let hour = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+        let style = Calendar.current.isDateInToday(date) ? hour : hour.month().day()
+        return date.formatted(style.locale(Locale(identifier: "zh_CN")))
     }
-    var body:some View {
-        let rows=samples
-        VStack(alignment:.leading,spacing:12){
+
+    var body: some View {
+        if signals.isCharging, let stamp = signals.statusAt {
+            TimelineView(.periodic(from: .now, by: 5)) { tick in
+                VStack(alignment: .leading, spacing: 7) {
+                    switch ChargeClock(at: stamp, minutes: signals.remainingMinutes, now: tick.date) {
+                    case .counting(let minutes, let end):
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                Text("预计还需 " + duration(minutes)).font(.headline)
+                                Spacer(minLength: 6)
+                                Text(time(end) + " 结束").font(.subheadline.weight(.medium))
+                            }.fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading) {
+                                Text("预计还需 " + duration(minutes)).font(.headline)
+                                Text("预计 " + time(end) + " 结束").font(.subheadline)
+                            }
+                        }.accessibilityIdentifier("charging.countdown")
+                    case .historical:
+                        Text("超过 3 分钟未更新，暂停倒计时").foregroundStyle(.orange)
+                    case .awaitingReport:
+                        Text("预计结束时间已过，等待新上报").foregroundStyle(.orange)
+                    case .missing:
+                        Text("剩余时间待更新").foregroundStyle(.secondary)
+                    }
+                    if let segment, segment.end == stamp {
+                        let observed = duration(Int(segment.seconds / 60))
+                        Text("已观测 " + observed + " · 净增约 " + segment.nominalKWh(capacity).formatted(.number.precision(.fractionLength(0...1))) + " kWh")
+                            .accessibilityIdentifier("charging.observed")
+                    } else {
+                        Text("等待下一次连续上报").foregroundStyle(.secondary)
+                    }
+                    Text(time(stamp) + " 上报" + (signals.remainingMinutes.map { " · 当时剩余 " + duration($0) } ?? ""))
+                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("charging.report")
+                }.font(.subheadline).monospacedDigit()
+            }
+        }
+    }
+}
+
+struct DuoChargeCard: View {
+    let signals: DuoSignals
+    let capacity:Double
+    let frames: [TelemetryFrame]
+    let battery: String
+    @Environment(\.colorScheme) private var scheme
+    private var accent: Color { scheme == .dark ? Color(red:0.38,green:0.94,blue:0.83) : Color(red:0.0,green:0.35,blue:0.33) }
+    var body: some View {
+        let segment = signals.statusAt.flatMap { ChargingObservation.current(frames, at: $0) }
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(signals.isCharging ? "充电中":"已接充电枪",systemImage:"bolt.fill")
-                    .foregroundStyle(.teal).font(.headline)
+                let older = signals.statusAt.map { Date().timeIntervalSince($0) > 180 } ?? false
+                let mode = (frames.last?["dcDcConnectStatus"] ?? 0) > 0 ? "直流" : "交流"
+                Label(signals.isCharging ? (older ? "上报时充电中" : mode + "充电中") : "已接充电枪", systemImage: "bolt.fill")
+                    .foregroundStyle(accent).font(.headline)
                 Spacer()
-                Text(points.last?.batteryText ?? "—").font(.title2.bold())
+                Text(battery).font(.title2.bold())
             }
             if signals.isCharging {
-                LabeledContent("估算功率",value:signals.powerKW.map{String(format:"%.1f kW",$0)} ?? "未提供")
-                LabeledContent("预计剩余",value:timeLabel)
-            } else { Text("等待明确的充电上报").font(.subheadline).foregroundStyle(.secondary) }
-            if rows.count>1 {
-                Chart {
-                    ForEach(rows,id:\.at){item in
-                        PointMark(x:.value("上报",item.at),y:.value("电量",item.soc))
-                            .symbolSize(13).foregroundStyle(Color.teal)
-                    }
-                }.chartYScale(domain:0...100).chartYAxis(.hidden).chartXAxis(.hidden)
-                .frame(height:60)
-                HStack{
-                    Text("近 2 小时电量")
-                    Spacer()
-                    if let first=rows.first,let last=rows.last {
-                        Text(first.batteryText+" → "+last.batteryText).monospacedDigit()
-                    }
-                }.font(.footnote).foregroundStyle(.secondary)
-            } else {Text("再收到一份上报后显示电量变化").font(.caption).foregroundStyle(.secondary)}
-            if let date=signals.statusAt {
-                Text("车辆上报 "+date.formatted(date:.omitted,time:.shortened)+" · 功率按电压与电流试算")
-                    .font(.caption2).foregroundStyle(.secondary)
+                LiveChargeTime(signals:signals,capacity:capacity,segment:segment)
+                if let kw = signals.powerKW {
+                    Label("上报功率估算 " + String(format: "%.1f kW",kw), systemImage: "bolt.horizontal.fill")
+                        .foregroundStyle(accent).font(.subheadline.weight(.medium)).accessibilityIdentifier("charging.power")
+                } else {
+                    Text("充电功率未提供").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let segment, segment.gain > 0 {
+                    Chart {
+                        PointMark(x: .value("上报",segment.start), y: .value("电量",segment.initial))
+                            .symbolSize(16).foregroundStyle(accent)
+                        ForEach(segment.updates.suffix(360), id: \.at) { item in
+                            PointMark(x: .value("上报",item.at), y: .value("电量",item.soc))
+                                .symbolSize(16).foregroundStyle(accent)
+                        }
+                    }.chartYScale(domain: max(0, segment.initial - 3)...min(100, segment.final + 3))
+                    .chartYAxis(.hidden).chartXAxis(.hidden).frame(height: 44)
+                    Text("本段电量 " + segment.initial.formatted() + "% → " + segment.final.formatted() + "%")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("等待明确的充电上报").font(.subheadline).foregroundStyle(.secondary)
             }
         }.duoCard(.teal).accessibilityIdentifier("duo.charge")
     }
@@ -144,9 +197,9 @@ struct DuoRangeCard:View {
             HStack(spacing:10){
                 Text("到达预留").font(.footnote).fixedSize()
                 Slider(value:$reserve,in:0...100,step:1).tint(.teal)
-                    .accessibilityLabel("到达预留").accessibilityValue("\(Int(reserve))%")
+                    .accessibilityLabel("到达预留").accessibilityValue("\(reserve.formatted(.number.precision(.fractionLength(0...2))))%")
                     .accessibilityIdentifier("duo.reserve")
-                Text("\(Int(reserve))%").monospacedDigit().font(.subheadline.bold()).frame(minWidth:45,alignment:.trailing)
+                Text("\(reserve.formatted(.number.precision(.fractionLength(0...2))))%").monospacedDigit().font(.subheadline.bold()).frame(minWidth:45,alignment:.trailing)
             }
         }.duoCard()
     }

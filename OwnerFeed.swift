@@ -11,6 +11,8 @@ struct OwnerBatch: Sendable {
     let tyres: [Double]?
     let cabin: Double?
     var signals: [String: Double]? = nil
+    var remoteClimate:Bool?
+    var frames:[TelemetryFrame]?
 }
 
 actor OwnerFeed {

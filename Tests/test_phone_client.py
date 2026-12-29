@@ -194,6 +194,29 @@ class PhoneTest(unittest.TestCase):
             self.assertIsNone(row["cabin_c"])
             self.assertEqual(row["signals"], {"tyreStatusDriver":242})
 
+    def test_position_only_for_explicit_request(self):
+        marker=dict(posCanBeTrusted=True,marsCoordinates=True,latitude=30,longitude=120)
+        def reply(**values):
+            place={**marker,**values}
+            return response(dict(SAMPLE,basic=dict(vin=CAR,position=place)))
+        for opt in [None,False,1,"true"]:
+            request.side_effect=[reply()]
+            result=run(**({"includePosition":opt} if opt is not None else {}))
+            self.assertEqual(result["status"],"ok")
+            self.assertNotIn("marker",result)
+            self.assertNotIn("latitude",json.dumps(result))
+        request.side_effect=[reply()]
+        result=run(includePosition=True)
+        self.assertEqual(result.pop("marker"),dict(lat=30,lon=120,mars=True))
+        self.assertNotIn("position",json.dumps(result))
+        for bad in [dict(latitude=0),dict(longitude=144),dict(marsCoordinates=1),dict(posCanBeTrusted=False)]:
+            request.side_effect=[reply(**bad)]
+            self.assertNotIn("marker",run(includePosition=True))
+        request.side_effect=[response(dict(SAMPLE,basic=dict(vin=OTHER,position=marker)))]
+        mismatch=run(includePosition=True)
+        self.assertEqual(mismatch["status"],"auth")
+        self.assertNotIn("marker",mismatch)
+
     def test_closed_surface(self):
         for op,args in [("sms", {"number":"invalid"}),("login",{"code":"１２３４"}),
                         ("read",{"vin":"bad"}),("locate",{}),("send",{})]:

@@ -9,6 +9,17 @@
 /* Begin PBXBuildFile section */
 		D47100000000000000000005 /* DuoPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D47100000000000000000004 /* DuoPanels.swift */; };
 		D47100000000000000000003 /* DuoSignals.swift in Sources */ = {isa = PBXBuildFile; fileRef = D47100000000000000000002 /* DuoSignals.swift */; };
+		BB1500000000000000000017 /* CommuteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000016 /* CommuteView.swift */; };
+		BB1500000000000000000015 /* CommuteModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000014 /* CommuteModel.swift */; };
+		BB1500000000000000000013 /* LocationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000012 /* LocationPanel.swift */; };
+		BB1500000000000000000011 /* StationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000010 /* StationPanel.swift */; };
+		BB150000000000000000000F /* ChargePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB150000000000000000000E /* ChargePlanner.swift */; };
+		BB150000000000000000000D /* ChargeEstimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB150000000000000000000C /* ChargeEstimate.swift */; };
+		BB150000000000000000000B /* NearbySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB150000000000000000000A /* NearbySearch.swift */; };
+		BB1500000000000000000009 /* StationPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000008 /* StationPlan.swift */; };
+		BB1500000000000000000007 /* StationMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000006 /* StationMath.swift */; };
+		BB1500000000000000000005 /* ChargingHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000004 /* ChargingHistory.swift */; };
+		BB1500000000000000000003 /* OwnerControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1500000000000000000002 /* OwnerControl.swift */; };
 		D47100000000000000000001 /* DuoWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = D47100000000000000000000 /* DuoWeather.swift */; };
 		B14300000000000000000009 /* Runtime/PythonBootstrap.m in Sources */ = {isa = PBXBuildFile; fileRef = B14300000000000000000008 /* Runtime/PythonBootstrap.m */; };
 		B14300000000000000000007 /* Runtime/PhoneTransport.m in Sources */ = {isa = PBXBuildFile; fileRef = B14300000000000000000006 /* Runtime/PhoneTransport.m */; };
@@ -50,6 +61,17 @@
 /* Begin PBXFileReference section */
 		D47100000000000000000004 /* DuoPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoPanels.swift; sourceTree = "<group>"; };
 		D47100000000000000000002 /* DuoSignals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoSignals.swift; sourceTree = "<group>"; };
+		BB1500000000000000000016 /* CommuteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommuteView.swift; sourceTree = "<group>"; };
+		BB1500000000000000000014 /* CommuteModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommuteModel.swift; sourceTree = "<group>"; };
+		BB1500000000000000000012 /* LocationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPanel.swift; sourceTree = "<group>"; };
+		BB1500000000000000000010 /* StationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationPanel.swift; sourceTree = "<group>"; };
+		BB150000000000000000000E /* ChargePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargePlanner.swift; sourceTree = "<group>"; };
+		BB150000000000000000000C /* ChargeEstimate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargeEstimate.swift; sourceTree = "<group>"; };
+		BB150000000000000000000A /* NearbySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbySearch.swift; sourceTree = "<group>"; };
+		BB1500000000000000000008 /* StationPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationPlan.swift; sourceTree = "<group>"; };
+		BB1500000000000000000006 /* StationMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationMath.swift; sourceTree = "<group>"; };
+		BB1500000000000000000004 /* ChargingHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargingHistory.swift; sourceTree = "<group>"; };
+		BB1500000000000000000002 /* OwnerControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnerControl.swift; sourceTree = "<group>"; };
 		D47100000000000000000000 /* DuoWeather.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoWeather.swift; sourceTree = "<group>"; };
 		B14300000000000000000008 /* Runtime/PythonBootstrap.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Runtime/PythonBootstrap.m"; sourceTree = "<group>"; };
 		B14300000000000000000006 /* Runtime/PhoneTransport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Runtime/PhoneTransport.m"; sourceTree = "<group>"; };
@@ -107,6 +129,17 @@
 				A10000000000000000000009 /* App.swift */,
 				D47100000000000000000004 /* DuoPanels.swift */,
 				D47100000000000000000002 /* DuoSignals.swift */,
+				BB1500000000000000000016 /* CommuteView.swift */,
+				BB1500000000000000000014 /* CommuteModel.swift */,
+				BB1500000000000000000012 /* LocationPanel.swift */,
+				BB1500000000000000000010 /* StationPanel.swift */,
+				BB150000000000000000000E /* ChargePlanner.swift */,
+				BB150000000000000000000C /* ChargeEstimate.swift */,
+				BB150000000000000000000A /* NearbySearch.swift */,
+				BB1500000000000000000008 /* StationPlan.swift */,
+				BB1500000000000000000006 /* StationMath.swift */,
+				BB1500000000000000000004 /* ChargingHistory.swift */,
+				BB1500000000000000000002 /* OwnerControl.swift */,
 				D47100000000000000000000 /* DuoWeather.swift */,
 				B14300000000000000000008 /* Runtime/PythonBootstrap.m */,
 				B14300000000000000000006 /* Runtime/PhoneTransport.m */,
@@ -246,6 +279,17 @@
 				A1000000000000000000000D /* App.swift in Sources */,
 				D47100000000000000000005 /* DuoPanels.swift in Sources */,
 				D47100000000000000000003 /* DuoSignals.swift in Sources */,
+				BB1500000000000000000017 /* CommuteView.swift in Sources */,
+				BB1500000000000000000015 /* CommuteModel.swift in Sources */,
+				BB1500000000000000000013 /* LocationPanel.swift in Sources */,
+				BB1500000000000000000011 /* StationPanel.swift in Sources */,
+				BB150000000000000000000F /* ChargePlanner.swift in Sources */,
+				BB150000000000000000000D /* ChargeEstimate.swift in Sources */,
+				BB150000000000000000000B /* NearbySearch.swift in Sources */,
+				BB1500000000000000000009 /* StationPlan.swift in Sources */,
+				BB1500000000000000000007 /* StationMath.swift in Sources */,
+				BB1500000000000000000005 /* ChargingHistory.swift in Sources */,
+				BB1500000000000000000003 /* OwnerControl.swift in Sources */,
 				D47100000000000000000001 /* DuoWeather.swift in Sources */,
 				B14300000000000000000009 /* Runtime/PythonBootstrap.m in Sources */,
 				B14300000000000000000007 /* Runtime/PhoneTransport.m in Sources */,
@@ -317,7 +361,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 9;
                 ARCHS = arm64;
                 SWIFT_OBJC_BRIDGING_HEADER = "Runtime/PhoneTransport.h";
                 ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -330,7 +374,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.whitedragon6.owner001;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -345,7 +389,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 9;
                 ARCHS = arm64;
                 SWIFT_OBJC_BRIDGING_HEADER = "Runtime/PhoneTransport.h";
                 ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -358,7 +402,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.whitedragon6.owner001;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

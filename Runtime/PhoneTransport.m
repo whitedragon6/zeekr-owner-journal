@@ -1,5 +1,6 @@
 #include <Python/Python.h>
 #import "PhoneTransport.h"
+#import <UIKit/UIKit.h>
 #import "PythonBootstrap.h"
 
 static const NSUInteger phoneResponseLimit = 2 * 1024 * 1024;
@@ -85,6 +86,8 @@ static NSURLSession *phoneSession(void) {
 @property (atomic) BOOL cancelled;
 @property (atomic, strong) NSURLSessionDataTask *activeTask;
 @property (nonatomic) NSTimeInterval deadline;
+@property (nonatomic, strong) NSDate *ownerExpiry;
+@property (nonatomic) BOOL ownerUsed;
 @end
 
 @implementation PhoneExchange
@@ -107,6 +110,23 @@ static PyObject *phoneRequest(PyObject *module, PyObject *args) {
             ![@[@"api-gw-toc.zeekrlife.com", @"snc-tsp-api.zeekrlife.com"] containsObject:url.host] ||
             ![@[@"GET", @"POST"] containsObject:verb]) {
             return PyErr_Format(PyExc_OSError, "unavailable");
+        }
+        // The ordinary reader, including automation and background work, cannot
+        // dispatch a command. The native owner lane allows one exchange at most.
+        NSString *root = @"/ms-remote-control/v1.0/remoteControl/";
+        if (exchange.ownerExpiry) {
+            BOOL send = [verb isEqual:@"POST"] && [url.path isEqual:[root stringByAppendingString:@"control"]] && !url.query;
+            BOOL poll = [verb isEqual:@"GET"] && [url.path isEqual:[root stringByAppendingString:@"queryProcessResult"]];
+            if (exchange.ownerUsed || ![url.host isEqual:@"snc-tsp-api.zeekrlife.com"] ||
+                !(send || poll) || exchange.ownerExpiry.timeIntervalSinceNow <= 0)
+                return PyErr_Format(PyExc_ValueError, "invalid owner request");
+            if (poll) {
+                left = MIN(left, exchange.ownerExpiry.timeIntervalSinceNow);
+                if (left <= 0) return PyErr_Format(PyExc_OSError, "expired");
+            }
+            exchange.ownerUsed = YES;
+        } else if ([url.path hasPrefix:root]) {
+            return PyErr_Format(PyExc_ValueError, "read-only transport");
         }
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:MIN(10.0, left)];
@@ -137,7 +157,17 @@ static PyObject *phoneRequest(PyObject *module, PyObject *args) {
         NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
         task.delegate = transfer;
         exchange.activeTask = task;
-        if (exchange.cancelled) [task cancel]; else [task resume];
+        if (exchange.ownerExpiry) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIApplication *app = UIApplication.sharedApplication;
+                if (exchange.cancelled || exchange.activeTask != task ||
+                    exchange.ownerExpiry.timeIntervalSinceNow <= 0 ||
+                    app.applicationState != UIApplicationStateActive || !app.isProtectedDataAvailable)
+                    [task cancel];
+                else
+                    [task resume];
+            });
+        } else if (exchange.cancelled) [task cancel]; else [task resume];
         BOOL timedOut = !task || dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MIN(left, 12.0)*NSEC_PER_SEC)));
         if (timedOut) [task cancel];
         exchange.activeTask = nil;
@@ -154,6 +184,17 @@ static PyMethodDef methods[] = {{"request", phoneRequest, METH_VARARGS, NULL}, {
 static struct PyModuleDef transport = {PyModuleDef_HEAD_INIT, "phone_http", NULL, -1, methods};
 static PyObject *createTransport(void) { return PyModule_Create(&transport); }
 
+- (NSData *)performOwnerRequest:(NSData *)payload expires:(NSDate *)expires {
+#if TARGET_OS_SIMULATOR
+    // Even a signed-in simulated device must never operate a real vehicle.
+    return [@"{\"status\":\"unavailable\"}" dataUsingEncoding:NSUTF8StringEncoding];
+#else
+    if (self.ownerExpiry || !expires || expires.timeIntervalSinceNow <= 0) return nil;
+    self.ownerExpiry = expires;
+    return [self performRequest:payload];
+#endif
+}
+
 - (NSData *)performRequest:(NSData *)payload {
     static dispatch_once_t once;
     static BOOL ready;
@@ -164,7 +205,7 @@ static PyObject *createTransport(void) { return PyModule_Create(&transport); }
     self.deadline = NSProcessInfo.processInfo.systemUptime + 24;
     NSThread.currentThread.threadDictionary[@"PhoneExchange"] = self;
     PyGILState_STATE gil = PyGILState_Ensure();
-    PyObject *client = PyImport_ImportModule("phone_client");
+    PyObject *client = PyImport_ImportModule(self.ownerExpiry ? "owner_control" : "phone_client");
     PyObject *result = client ? PyObject_CallMethod(client, "call", "s#", payload.bytes, (Py_ssize_t)payload.length) : NULL;
     Py_ssize_t length = 0;
     const char *json = result ? PyUnicode_AsUTF8AndSize(result, &length) : NULL;

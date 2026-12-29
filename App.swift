@@ -17,6 +17,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse) async {
+        if response.actionIdentifier==UNNotificationDefaultActionIdentifier,
+           [CommuteNotices.heatID,CommuteNotices.energyID].contains(response.notification.request.identifier) {
+            UserDefaults.standard.set(Date().timeIntervalSince1970,forKey:"commute.open.v1")
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
     }

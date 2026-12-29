@@ -61,6 +61,7 @@ def _unique_fields(pairs):
 
 
 class _HTTP:
+    routes = _ALLOWED
     def __init__(self, op):
         self.op = op
 
@@ -68,7 +69,7 @@ class _HTTP:
     async def request(self, method, url, *, headers, data, timeout):
         dest = urlsplit(url)
         if (dest.scheme != "https" or dest.fragment or
-                (method, dest.netloc, dest.path) not in _ALLOWED[self.op]):
+                (method, dest.netloc, dest.path) not in self.routes[self.op]):
             raise _Failure("invalid")
         try:
             status, content, *extra = phone_http.request(method, url, dict(headers), data)
@@ -135,6 +136,33 @@ def _display_fields(data, now):
             # A malformed electrical signal cannot corroborate a charge.
             fields.pop("chargerState", None)
     return fields
+
+
+def _last_position(data):
+    # Return a single marker separately from every history sample.
+    basic=data.get("basic")
+    p=basic.get("position") if type(basic) is dict else None
+    if type(p) is not dict:
+        return None
+    trusted=p.get("posCanBeTrusted")
+    if trusted is not True and trusted!="true":
+        return None
+    mars=p.get("marsCoordinates")
+    if isinstance(mars,str) and mars in ("true","false"):
+        mars=mars=="true"
+    if type(mars) is not bool:
+        return None
+    def degree(name,lo,hi):
+        n=p.get(name)
+        if isinstance(n,str) and re.fullmatch(r"[1-9][0-9]{0,2}(?:[.][0-9]{1,12})?",n):
+            n=float(n)
+        if type(n) in (float,int) and lo<=n<=hi and round(n,12)==n:
+            return round(n,6)
+    lat=degree("latitude",3,54)
+    lon=degree("longitude",72,136)
+    if lat is None or lon is None:
+        return None
+    return dict(lat=lat,lon=lon,mars=mars)
 
 
 def _reading(data, vin):
@@ -224,6 +252,17 @@ async def _run(op, request, result):
     data = await api.LegacyZeekrClient(account, http, on_update=updated).get_status(vin)
     updated()
     result["reading"] = _reading(data, vin)
+    # Remote climate is independent from the cabin temperature and activeStatus.
+    climate = data.get("climateStatus")
+    active = climate.get("preClimateActive") if isinstance(climate, dict) else None
+    if type(active) is bool or (isinstance(active, str) and active.lower() in ("true", "false")):
+        result["reading"]["remoteClimate"] = str(active).lower() == "true"
+
+    # Only a dedicated foreground request may return one point outside the sample.
+    if request.get("includePosition") is True:
+        marker = _last_position(data)
+        if marker is not None:
+            result["marker"] = marker
 
 
 def call(payload: str) -> str:
@@ -231,7 +270,7 @@ def call(payload: str) -> str:
     result = {}
     op = None
     try:
-        obj = json.loads(payload)
+        obj = json.loads(payload, object_pairs_hook=_unique_fields)
         if not isinstance(obj, dict):
             raise _Failure("invalid")
         op = obj.get("op")

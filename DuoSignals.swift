@@ -67,7 +67,7 @@ struct DuoSignals {
         if fields["centralLockingStatus"]==0,locks.allSatisfy({$0==0}) {locked=false}
         // Code 1 can also appear in motion, and is not calibrated across owner vehicles.
         if let speed=fields["speed"],(0...180).contains(speed),let gear=fields["gearAutoStatus"],
-           let result=Self.connection(fields) {
+           let result=TelemetryFrame.connection(fields) {
             if speed>0 {
                 guard age<=300,(gear==1 || gear==3),!result.connected else {return}
                 isMoving=true;plugged=false
@@ -84,26 +84,5 @@ struct DuoSignals {
                 }
             }
         }
-    }
-
-    // Keep parity with the private car's TelemetryFrame.chargingState. A connector
-    // alone, zero power or increasing SOC does not establish active charging.
-    private static func connection(_ fields:[String:Double]) -> (connected:Bool,charging:Bool)? {
-        guard let ac=fields["statusOfChargerConnection"],let dc=fields["dcDcConnectStatus"],
-              let state=fields["chargerState"],fields["disChargeConnectStatus"]==0,
-              [0,1,2,3].contains(ac),[0,1,3,4,5].contains(dc),ac==0 || dc==0 else {return nil}
-        let active=[2,15,16,24,28].contains(state)
-        let connected=ac != 0 || dc != 0
-        guard active || [0,1,3,4,6,25,26].contains(state),
-              connected || state==0, ac==0 || (ac==3)==active,
-              (fields["disChargeIAct"] ?? 0)==0,(fields["disChargeUAct"] ?? 0)==0 else {return nil}
-        let a=fields["chargeIAct"],v=fields["chargeUAct"]
-        let dcA=fields["dcChargePileIAct"],dcV=fields["dcChargePileUAct"]
-        guard [a,v,dcA,dcV].compactMap({$0}).allSatisfy({(0...2000).contains($0)}) else {return nil}
-        if dc==0 && ((dcA ?? 0)>0 || (dcV ?? 0)>0) {return nil}
-        if !connected && (v ?? 0)>0 {return nil}
-        if !active && ((a ?? 0)>0 || (dcA ?? 0)>0) {return nil}
-        if active && (dc==0 ? a==0 || v==0 : dcA==0 || dcV==0) {return nil}
-        return (connected,active)
     }
 }

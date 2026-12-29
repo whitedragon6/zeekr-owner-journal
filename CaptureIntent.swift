@@ -198,7 +198,7 @@ struct RefreshOwnerVehicle: AppIntent {
             guard let previous=try await PhoneFeed.shared.snapshot(),previous.authorized else {
                 return .result(dialog:"请先在「极氪车主手记」中设置手机直连。")
             }
-            guard let next=try await PhoneFeed.shared.fetch(manual:true),let last=next.queue.last else {
+            guard let next=try await PhoneFeed.shared.fetch(manual:true,source:.shortcut),let last=next.queue.last else {
                 return .result(dialog:"当前没有可用的直连车况。")
             }
             if previous.queue.last?.checked != last.checked {

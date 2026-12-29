@@ -60,6 +60,7 @@ struct DrivingScenes {
     private(set) var byTemperature=Array(repeating:Curve(),count:3)
     private(set) var stationary=Array(repeating:[Double](),count:3)
     private(set) var held=Check(), rolling=Check()
+    private(set) var distanceChecks=Array(repeating:Check(),count:4)
     private(set) var maxKM=0.0
     private(set) var matched=0
     private(set) var trainingDays=0
@@ -89,7 +90,10 @@ struct DrivingScenes {
                 if let t,let power=d.stationary,power.isFinite,power>=0 {stationary[t].append(power)}
                 guard let km=d.km,km>0,km.isFinite,let energy=d.moving,energy>=0,energy.isFinite,d.total==nil else{continue}
                 if i>=dated.count-3 {held.score(frozen,km:km,y:energy)}
-                if i>=4 {rolling.score(prior,km:km,y:energy)}
+                if i>=4 {
+                    rolling.score(prior,km:km,y:energy)
+                    distanceChecks[Self.group(km)].score(prior,km:km,y:energy)
+                }
                 curve.add(km,energy)
                 maxKM=max(maxKM,km)
                 if let t {byTemperature[t].add(km,energy);matched+=1}

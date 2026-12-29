@@ -5,6 +5,11 @@ struct PhoneSetup: View {
     let spec: VehicleSpec?
     let saved: (Bool) -> Void
     @AppStorage("phone.bg.unavailable") private var backgroundUnavailable=false
+    private var backgroundWarning:String? {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {return "低电量模式会限制后台刷新。打开 App 时仍会检查。"}
+        if UIApplication.shared.backgroundRefreshStatus != .available {return "系统未允许后台刷新，请检查「设置 → 通用 → 后台 App 刷新」。"}
+        return backgroundUnavailable ? "上次后台任务未排入系统。回到前台仍会检查。":nil
+    }
     @State private var mobile = ""
     @State private var verification = ""
     @State private var expiresAt: Date?
@@ -14,9 +19,8 @@ struct PhoneSetup: View {
     @State private var confirmSMS = false
     @State private var disconnect = false
 
-    private var validNumber: Bool {
-        mobile.range(of: #"^1[0-9]{10}$"#, options: .regularExpression) != nil
-    }
+    private var normalized:String {mainlandMobile(mobile) ?? ""}
+    private var validNumber:Bool {!normalized.isEmpty}
     private var validCode: Bool {
         verification.range(of: #"^[0-9]{4,8}$"#, options: .regularExpression) != nil
     }
@@ -30,7 +34,7 @@ struct PhoneSetup: View {
                 SyncTimes(store: store)
             } header: { Text("同步状态") } footer: {
                 if store.connected && !store.phoneNeedsLogin {
-                    Text(backgroundUnavailable ? "系统未接受后台刷新，请检查后台 App 刷新设置。打开 App 时仍会检查。" : "后台刷新由 iOS 安排，可能漏记。可在快捷指令的个人自动化中添加「手机刷新车况」，按需补采。")
+                    Text(backgroundWarning ?? "后台刷新由 iOS 安排，可能漏记。可在快捷指令的个人自动化中添加「手机刷新车况」，按需补采。")
                 }
             }
         }
@@ -50,6 +54,9 @@ struct PhoneSetup: View {
         }
         if store.phoneLinked {
             Section {
+                if paused {
+                    Button("重新读取本机会话") {Task{await store.refreshOwner(cacheOnly:true)}}.disabled(store.syncing)
+                }
                 Button(paused ? "清除旧会话并重新登录":"断开手机直连", role: .destructive) { disconnect = true }.disabled(store.syncing)
             } footer: {
                 Text(paused ? "当前安装无法核对旧会话。确认清除后回到登录页，不会自动发短信。已保存的历史不会删除。":"移除这台手机上的登录会话，保留已同步的记录。")
@@ -68,7 +75,7 @@ struct PhoneSetup: View {
             Text("请使用获授权的极氪分享副账号。若 Mac 正在使用同一账号，请先暂停采集。非官方接入可能导致同号掉线或受限。")
                 .font(.subheadline)
             if sent {
-                LabeledContent("已申请短信", value: "尾号 " + mobile.suffix(4)).privacySensitive()
+                LabeledContent("已申请短信", value: "尾号 " + normalized.suffix(4)).privacySensitive()
                 Text("请在申请后 5 分钟内完成验证和选车。").font(.footnote).foregroundStyle(.secondary)
                 SecureField("短信验证码", text: $verification)
                     .textContentType(.oneTimeCode).keyboardType(.numberPad)
@@ -103,17 +110,17 @@ struct PhoneSetup: View {
                 Text("请先填写车型和标称电池容量。").font(.footnote).foregroundStyle(.secondary)
             }
         } header: { Text("极氪分享副账号") } footer: {
-            Text("手机直接读取极氪云端车况。会话仅保存在本机钥匙串，重启后首次解锁即可在锁屏时刷新。账号本身可能有车控权限，请勿使用主账号。短信仅在你确认后申请一次，不会自动重发。")
+            Text("手机直接读取极氪云端车况。会话仅保存在本机钥匙串，重启后首次解锁即可在锁屏时刷新。本版含非官方 App 内车控，需逐次确认和机主验证，后台只读。请只使用已获得授权的分享副账号，可能出现同号退出或访问受限。短信仅在你确认后申请一次，不会自动重发。")
         }
         .disabled(store.syncing)
-        .confirmationDialog("向尾号 \(mobile.suffix(4)) 的副账号申请一次验证码？",
+        .confirmationDialog("向尾号 \(normalized.suffix(4)) 的副账号申请一次验证码？",
                             isPresented: $confirmSMS, titleVisibility: .visible) {
             Button("确认申请短信") {
                 guard validNumber, !store.syncing, Date() >= store.phoneSMSAllowedAt else {return}
                 expiresAt = nil
                 expired = false
                 verification = ""
-                let number = mobile
+                let number = normalized
                 loginTask = Task {
                     defer { loginTask = nil }
                     guard !Task.isCancelled else {return}
@@ -166,5 +173,56 @@ struct PhoneSetup: View {
         expiresAt = nil
         expired = false
         store.cancelPhoneLogin()
+    }
+}
+
+struct PhoneChecks:View {
+    let entries:[PhoneCheck]
+    let gap:Date?
+
+    private func source(_ item:PhoneCheck.Source)->String {
+        switch item {
+        case .login: "首次连接"
+        case .foreground: "前台"
+        case .manual: "手动刷新"
+        case .background: "系统后台"
+        case .shortcut: "快捷指令"
+        case .control: "车控核对"
+        case .reconnect: "网络恢复"
+        }
+    }
+    private func result(_ entry:PhoneCheck)->String {
+        switch entry.issue {
+        case .none: entry.changed ? "新上报":"上报未变"
+        case .network: "网络异常"
+        case .limited: "服务限频"
+        case .auth: "登录失效"
+        case .delayed: "返回旧数据"
+        default: "未取得有效车况"
+        }
+    }
+    var body:some View {
+        if let gap {
+            Label("截至 "+gap.formatted(.dateTime.month().day().hour().minute())+"，部分后台读数超出了 48 条缓存。历史有缺口。",systemImage:"clock.badge.exclamationmark")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if !entries.isEmpty {
+            DisclosureGroup {
+                ForEach(Array(entries.enumerated()),id:\.offset) { _,entry in
+                    LabeledContent {
+                        Text(result(entry)).foregroundStyle(entry.issue==nil ? Color.secondary:.orange)
+                    } label:{
+                        VStack(alignment:.leading) {
+                            Text(source(entry.source))
+                            Text(entry.at.formatted(.dateTime.month().day().hour().minute().second())).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.font(.subheadline).monospacedDigit()
+                }
+                Text("只记最近 12 次实际查询。多处同时刷新只记一次，读缓存不计入。").font(.footnote).foregroundStyle(.secondary)
+            } label: {
+                Label("最近查询",systemImage:"clock.arrow.circlepath")
+            }
+            .accessibilityIdentifier("direct.checks")
+        }
     }
 }

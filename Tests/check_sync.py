@@ -16,6 +16,15 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as home:
         build = Path(home)
+        for name, sources in [
+            ("PhoneStateTest", ["Readings.swift", "OwnerFeed.swift", "PhoneFeed.swift"]),
+            ("JourneyTest", ["Readings.swift", "OwnerFeed.swift", "Journey.swift"]),
+            ("ReportTest", ["EnergyModel.swift", "ReportRecord.swift"]),
+        ]:
+            test = build / name
+            subprocess.run(["swiftc", *sources, f"Tests/{name}.swift", "-o", str(test)],
+                           check=True, cwd=root)
+            subprocess.run([str(test)], check=True, cwd=root)
         exe = build / "owner-tests"
         subprocess.run(["swiftc", "Readings.swift", "OwnerFeed.swift", "Tests/OwnerFeedTest.swift",
                         "-o", str(exe)], check=True, cwd=root)

@@ -74,8 +74,9 @@ enum CarAction: Hashable, Identifiable {
         guard parkedOnly, !store.isDemo, let snapshot=store.synced,
               let last=snapshot.readings.last,(0...900).contains(Date().timeIntervalSince(last.at)),
               let fields=snapshot.signals else {return false}
-        return (fields["speed"] ?? 0)>0 || fields["gearAutoStatus"]==1 || fields["gearAutoStatus"]==3
+        return fields.isEmpty || (fields["speed"] ?? 0)>0 || fields["gearAutoStatus"]==1 || fields["gearAutoStatus"]==3
     }
+    var hint:String {"需要确认，随后打开快捷指令"}
     var editorURL: URL? {
         var parts=URLComponents()
         parts.scheme="shortcuts"
@@ -124,7 +125,9 @@ struct ShortcutRun {
     var canCheck:Bool {
         switch action {case .lock,.unlock,.chargeStart,.chargeStop,.airOn,.airOff:true;default:false}
     }
-    // Leave room for a ten-minute parked poll and the next foreground refresh.
+    // Bound active readbacks even when the app repeatedly returns to foreground.
+    static let readOffsets:[TimeInterval]=[0,12,32]
+    // Later regular refreshes may still report a change.
     func inWindow(_ date:Date)->Bool {(0...900).contains(date.timeIntervalSince(started))}
 }
 
@@ -223,14 +226,15 @@ private extension CarAction {
     private var now:TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     @Published private var run:ShortcutRun?
-    @Published private var observed:String?
     private var checking:Task<Void,Never>?
-    private var checkedID:UUID?
-    var hasMessage:Bool {run != nil || result != nil}
+    private var checkCount=0
+    @Published private(set) var owner:OwnerFlight?
+    private var preview:OwnerAction?
+    var hasMessage:Bool {owner != nil || run != nil || result != nil}
 
     func clearReceipt() {
         checking?.cancel()
-        checking=nil;checkedID=nil;observed=nil;run=nil;result=nil
+        checking=nil;checkCount=0;run=nil;result=nil;owner=nil
     }
     func receiveReturn(_ url:URL,store:DriveStore) {
         guard !store.isDemo,var current=run,current.vehicle==store.synced?.vehicle,
@@ -242,43 +246,64 @@ private extension CarAction {
     func foreground(_ store:DriveStore) {
         guard let flight=run,flight.outcome == .success,flight.canCheck,flight.inWindow(Date()),
               !store.isDemo,store.connected,let vehicle=flight.vehicle,store.synced?.vehicle==vehicle,
-              UIApplication.shared.applicationState == .active else {return}
-        recordObservation(store)
-        guard store.phoneLinked,checkedID != flight.id,observed==nil else {return}
-        checkedID=flight.id
+              UIApplication.shared.applicationState == .active,store.phoneLinked else {return}
+        beginChecks(store,flight:flight)
+    }
+    // Only poll the read-only feed. Never repeat a shortcut or infer success from its callback.
+    private func beginChecks(_ store:DriveStore,flight:ShortcutRun) {
+        guard checking==nil,checkCount<ShortcutRun.readOffsets.count,
+              Date().timeIntervalSince(flight.started)<=120 else {return}
         checking=Task { [weak self,weak store] in
-            guard let self,let store,!Task.isCancelled,self.run?.id==flight.id,
-                  store.synced?.vehicle==vehicle,store.connected,store.phoneLinked,!store.isDemo else {return}
-            await store.refreshAfterControl(started:flight.started)
-            if !Task.isCancelled,self.run?.id==flight.id {self.recordObservation(store)}
+            guard let self,let store else {return}
+            defer {if self.run?.id==flight.id {self.checking=nil}}
+            let base=Date()
+            while self.checkCount<ShortcutRun.readOffsets.count {
+                let wait=base.addingTimeInterval(ShortcutRun.readOffsets[self.checkCount]).timeIntervalSinceNow
+                if wait>0 {do {try await Task.sleep(for:.seconds(wait))}catch{return}}
+                guard !Task.isCancelled,self.run?.id==flight.id,store.phoneLinked,store.connected,store.synced?.vehicle==flight.vehicle,
+                      UIApplication.shared.applicationState == .active,Date().timeIntervalSince(flight.started)<=120,
+                      (store.phoneRetryAt ?? .distantPast)<=Date(),
+                      self.observation(in:store,now:Date())?.matched != true else {return}
+                self.checkCount+=1
+                await store.refreshAfterControl()
+            }
         }
     }
-    func recordObservation(_ store:DriveStore) {
-        let now=Date()
+
+    private func observation(in store:DriveStore,now:Date) -> (text:String,matched:Bool?)? {
         guard let run,run.outcome == .success,run.canCheck,run.inWindow(now),
               store.connected,!store.isDemo,store.syncError==nil,
               let id=run.vehicle,store.synced?.vehicle==id,let point=store.synced?.readings.last,
               point.at>run.started,point.at>(run.previous ?? .distantPast),
-              point.at<=point.checked,point.checked<=now,now.timeIntervalSince(point.at)<=180 else {return}
+              point.at<=point.checked,point.checked<=now,now.timeIntervalSince(point.at)<=180 else {return nil}
         let state=DuoSignals(store:store,now:now)
-        guard state.statusAt==point.at else {return}
+        guard state.statusAt==point.at else {return nil}
         let status:String
+        let matched:Bool?
         switch run.action {
         case .lock,.unlock:
-            guard !state.lockInferred,let locked=state.locked else {return}
+            guard !state.lockInferred,let locked=state.locked else {return nil}
+            matched=locked == (run.action == .lock)
             status=locked ? "已锁":"未锁"
         case .airOn,.airOff:
             guard let stamp=store.synced?.signals?["temperatureUpdateTime"],stamp>run.started.timeIntervalSince1970*1000,
-                  stamp<=point.checked.timeIntervalSince1970*1000,let cabin=state.cabin else {return}
+                  stamp<=point.checked.timeIntervalSince1970*1000,let cabin=state.cabin else {return nil}
+            matched=nil
             status="舱温 "+cabin.formatted(.number.precision(.fractionLength(0...1)))+" °C，空调开关待核实"
         case .chargeStart,.chargeStop:
-            guard let plugged=state.plugged else {return}
+            guard let plugged=state.plugged else {return nil}
+            matched=state.isCharging == (run.action == .chargeStart)
             status=state.isCharging ? "正在充电":(plugged ? "已插枪，未充电":"未连接充电枪")
-        default:return
+        default:return nil
         }
-        observed=point.at.formatted(date:.omitted,time:.standard)+" 车端上报 · "+status
+        return (point.at.formatted(date:.omitted,time:.standard)+" 车端上报 · "+status,matched)
     }
     func message(in store:DriveStore,now:Date)->String? {
+        if let owner {
+            let reading=owner.observation(store,now:now)
+            if reading.matches == false {return owner.review.action.title+" · 车况与请求不符，"+reading.text}
+            return owner.review.action.title+" · "+owner.outcome.title+"　"+owner.detail(store,now:now)
+        }
         if let result {return result}
         guard let run else {return nil}
         let name=run.action.compactLabel
@@ -292,8 +317,13 @@ private extension CarAction {
             guard run.canCheck,store.connected,let id=run.vehicle,store.synced?.vehicle==id else {
                 return name+" · 快捷指令已返回，车端结果请在极氪核对"
             }
-            if let observed {return name+" · "+observed}
-            if !run.inWindow(now) {return name+" · 未收到可核对的上报，请在极氪核对"}
+            if let observed=observation(in:store,now:now) {
+                return name+" · "+observed.text+(observed.matched == false ? "，与请求不符，请核对":"")
+            }
+            if !run.inWindow(now) {return name+" · 核对时间已结束，请在极氪核对"}
+            if let latest=store.latest,latest.at>run.started,now.timeIntervalSince(latest.at)>180 {
+                return name+" · 新上报已超过 3 分钟，请在极氪核对"
+            }
             return name+(store.syncError==nil ? " · 快捷指令已返回，等待车辆新上报":" · 同步受阻，车端结果待核对")
         }
     }
@@ -310,7 +340,7 @@ private extension CarAction {
     func prepare(_ item:CarAction,store:DriveStore)->Bool {
         guard canDispatch() else {return false}
         if item.blocked(in:store) {
-            result="上次车况有车速或在挡信号，请停妥并更新后再试。";return false
+            result="车况有行驶信号或数据冲突，请停妥并更新后再试。";return false
         }
         return consent.prepare(item,at:now,isDemo:store.isDemo)
     }
@@ -321,11 +351,34 @@ private extension CarAction {
 
     // An anonymous expiry is enough to block re-entry after a process restart.
     // Never persist the selected action, callback URL, shortcut output or vehicle.
+    func holdSeconds(_ date:Date)->Int {
+        let remaining=UserDefaults.standard.double(forKey:Self.delayKey)-date.timeIntervalSince1970
+        return remaining>0 && remaining<=90 ? Int(ceil(remaining)):0
+    }
+    func prepareOwner(_ action:OwnerAction)->Bool {
+        guard canDispatch() else {return false}
+        consent.cancel()
+        clearReceipt()
+        preview=action
+        return true
+    }
+
+    func interruptReview() {
+        stopAuthentication()
+        if let preview,owner==nil {
+            result=preview.title+" · 核对已中断，未发送"
+        }
+        preview=nil
+    }
+
+    func endReview() {
+        if UIApplication.shared.applicationState == .background {interruptReview()}
+        preview=nil
+    }
     private func canDispatch()->Bool {
         if opening || waiting {return false}
-        let remaining=UserDefaults.standard.double(forKey:Self.delayKey)-Date().timeIntervalSince1970
-        if consent.cooling(at:now) || (remaining>0 && remaining<=90) {
-            if run==nil {result="刚刚请求了车控，请先在极氪核对结果。"}
+        if consent.cooling(at:now) || holdSeconds(Date())>0 {
+            if run==nil && owner==nil {result="刚刚请求了车控，请先在极氪核对结果。"}
             return false
         }
         return true
@@ -352,7 +405,7 @@ private extension CarAction {
     func perform(_ item:CarAction,store:DriveStore) {
         let until=consent.preparedAt+45
         if item.blocked(in:store) {
-            cancel();result="上次车况有车速或在挡信号，停妥并更新后再试。";return
+            cancel();result="车况有行驶信号或数据冲突，停妥并更新后再试。";return
         }
         guard canDispatch() else {cancel();return}
         guard consent.confirm(item,at:now,foreground:UIApplication.shared.applicationState == .active,isDemo:store.isDemo)
@@ -394,8 +447,15 @@ private struct ControlRequest {
     var setup:CarAction?
     var selected:CarAction?
     var demoNotice=false
-    @MainActor mutating func begin(_ item:CarAction,relay:ControlRelay,store:DriveStore) {
+    var native:OwnerAction?
+    var vehicle=false
+    @MainActor mutating func begin(_ item:CarAction,relay:ControlRelay,store:DriveStore,official:Bool=false) {
+        if item == .status && !official {vehicle=true;return}
         guard !store.isDemo else {relay.cancel();demoNotice=true;return}
+        if !official,let action=OwnerAction(rawValue:item.id) {
+            if relay.prepareOwner(action) {native=action}
+            return
+        }
         if !relay.marked(item) {setup=item}
         else if relay.prepare(item,store:store) {selected=item}
     }
@@ -405,15 +465,20 @@ private struct ControlPrompt:ViewModifier {
     @ObservedObject var relay:ControlRelay
     @ObservedObject var store:DriveStore
     @Binding var prompt:ControlRequest
+    var climate:OwnerClimate?=nil
     @Environment(\.scenePhase) private var phase
 
     func body(content:Content)->some View {
         content
+            .fullScreenCover(isPresented:$prompt.vehicle) { VehicleCenter(store:store) }
+            .sheet(item:$prompt.native,onDismiss:relay.endReview){action in
+                OwnerControlSheet(action:action,relay:relay,store:store,climate:climate)
+            }
             .sheet(item:$prompt.setup){item in ShortcutSetup(item:item,relay:relay,store:store)}
             .alert("演示模式",isPresented:$prompt.demoNotice) {
                 Button("知道了",role:.cancel){}
             } message:{
-                Text("这里只预览车控按钮，不会运行或关联快捷指令。请连接车辆后再配置。")
+                Text("这里只预览车控按钮。请连接车辆后再使用直控或关联快捷指令。")
             }
             .alert(prompt.selected.map{$0.label+"？"} ?? "确认操作",isPresented:Binding(get:{prompt.selected != nil},set:{if !$0 {prompt.selected=nil}}),presenting:prompt.selected){item in
                 Button("取消",role:.cancel){relay.cancel()}
@@ -428,7 +493,7 @@ private struct ControlPrompt:ViewModifier {
             }
             .onChange(of:phase){_,next in
                 if next != .active {prompt.selected=nil;relay.cancel()}
-                if next == .background {relay.stopAuthentication()}
+                if next == .background {relay.interruptReview()}
             }
             .onDisappear {relay.stopAuthentication();if prompt.selected != nil {prompt.selected=nil;relay.cancel()}}
     }
@@ -439,18 +504,74 @@ private struct ControlReceipt:View {
     @ObservedObject var relay:ControlRelay
     @ObservedObject var store:DriveStore
     var body:some View {
-        TimelineView(.periodic(from:.now,by:relay.waitSeconds(Date())==nil ? 10:1)) { tick in
+        TimelineView(.periodic(from:.now,by:relay.holdSeconds(Date())>0 ? 1:10)) { tick in
             if let message=relay.message(in:store,now:tick.date) {
-                let pending=relay.waitSeconds(tick.date) != nil
+                let pending=relay.waitSeconds(tick.date) != nil || relay.owner?.outcome.busy==true
                 HStack(spacing:8) {
                     Image(systemName:pending ? "hourglass":"info.circle").foregroundStyle(Color.accentColor)
-                    Text(message).font(.footnote).frame(maxWidth:.infinity,alignment:.leading)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(message).font(.footnote)
+                        if !pending,relay.holdSeconds(tick.date)>0 {
+                            Text("\(relay.holdSeconds(tick.date)) 秒后可再次操作").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
                     if !pending {
                         Button(action:relay.clearReceipt){Image(systemName:"xmark.circle.fill").frame(width:36,height:36)}
                             .foregroundStyle(.secondary).accessibilityLabel("收起操作提示")
                     }
                 }.padding(.leading,5)
             }
+        }
+    }
+}
+
+private extension CarAction {
+    var needsHomeShortcut: Bool { self != .status && OwnerAction(rawValue:id) == nil }
+}
+
+private struct HomeCluster: Identifiable {
+    let first: CarAction
+    let second: CarAction?
+    var id: String { first.id }
+
+    // Pair neighbours only. Never change the user's ordering or infer an action from a reading.
+    static func layout(_ actions: [CarAction]) -> [HomeCluster] {
+        var rest = actions[...]
+        var result = [HomeCluster]()
+        while let first = rest.popFirst() {
+            let pair: Bool
+            switch (first, rest.first) {
+            case (.airOn, .airOff), (.airOff, .airOn), (.lock, .unlock), (.unlock, .lock): pair = true
+            default: pair = false
+            }
+            result.append(HomeCluster(first: first, second: pair ? rest.popFirst() : nil))
+        }
+        return result
+    }
+}
+
+private struct HomePress: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(!enabled ? 0.42 : configuration.isPressed ? 0.58 : 1)
+            .scaleEffect(configuration.isPressed && !reduce ? 0.955 : 1)
+            .animation(reduce ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
+private struct ControlGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    func body(content: Content) -> some View {
+        let shape=RoundedRectangle(cornerRadius:24,style:.continuous)
+        if opaque {
+            content.background(Color(uiColor:.secondarySystemGroupedBackground),in:shape)
+        } else if #available(iOS 26,*) {
+            content.glassEffect(.regular, in:shape)
+        } else {
+            content.background(.regularMaterial,in:shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.25),lineWidth:0.7))
         }
     }
 }
@@ -464,123 +585,185 @@ struct HomeControls:View {
     @State private var editing=false
     @State private var home=HomeActions(ids:UserDefaults.standard.stringArray(forKey:"garage.actions") ?? [])
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { scheme == .dark }
+    private var blue: Color { dark ? Color(red:0.47,green:0.83,blue:1) : Color(red:0.01,green:0.38,blue:0.76) }
+    private var mint: Color { dark ? Color(red:0.44,green:0.94,blue:0.80) : Color(red:0.0,green:0.44,blue:0.36) }
+    private var amber: Color { dark ? Color(red:1,green:0.79,blue:0.47) : Color(red:0.66,green:0.32,blue:0.02) }
+    private var keyHeight: CGFloat { floating ? 98 : 104 }
 
-    private func edit() {
-        if store.isDemo {prompt.demoNotice=true} else {editing=true}
+    private func edit() { editing=true }
+
+    private func key<Content: View>(_ item: CarAction, @ViewBuilder content: (Bool) -> Content) -> some View {
+        let native=OwnerAction(rawValue:item.id) != nil
+        let ready=native || item == .status || relay.marked(item)
+        return Button {prompt.begin(item,relay:relay,store:store)} label:{
+            content(ready).contentShape(Rectangle())
+        }.buttonStyle(HomePress()).disabled(relay.opening)
+            .disabled((native || item.parkedOnly) && ready && store.roadSignal)
+            .accessibilityIdentifier("garage.action."+item.id)
+            .accessibilityLabel(item.label)
+            .accessibilityValue(item == .status ? "打开本机车况中心" : native ? "App 内车控，需核对车辆和机主身份" : ready ? item.hint:"配置快捷指令")
     }
 
-    private func floatingLabel(_ label:String,symbol:String,add:Bool=false)->some View {
-        VStack(spacing:5) {
-            Image(systemName:symbol).font(.system(size:24,weight:.medium)).frame(height:28)
-            Text(label).font(.footnote.weight(.medium))
-                .lineLimit(label.count<=4 && !typeSize.isAccessibilitySize ? 1:2)
-                .multilineTextAlignment(.center).minimumScaleFactor(0.75)
-        }
-        .frame(minWidth:44,maxWidth:.infinity,minHeight:66)
-        .overlay(alignment:.topTrailing) {
-            if add {
-                Image(systemName:"plus.circle").font(.system(size:11,weight:.semibold))
-                    .foregroundStyle(.secondary).padding(.top,2)
-            }
-        }
-        .contentShape(Rectangle())
+    private func pairHeading(air: Bool, signals: DuoSignals) -> some View {
+        let past = signals.statusAt.map { Date().timeIntervalSince($0)>900 } ?? false
+        let lock = signals.locked.map { past ? ($0 ? "上次已锁" : "上次未锁") : ($0 ? "已上锁" : "未上锁") } ?? (signals.lockInferred ? "推测已锁" : "车锁")
+        let cabin = signals.cabin.map { $0.formatted(.number.precision(.fractionLength(0...1))) + "°" }
+        let icon = air ? "fan.fill" : signals.locked == false ? "lock.open.fill" :
+            signals.locked == true ? "lock.fill" : "key.horizontal"
+        let shade: Color = air ? blue : signals.locked == false ? amber : signals.locked == true && !past ? mint : .primary.opacity(0.75)
+        return HStack(spacing: 7) {
+            Image(systemName:icon).font(.system(size:19,weight:.medium))
+                .symbolRenderingMode(.monochrome).foregroundStyle(shade)
+            if air && cabin != nil { Text("车内").font(.caption2).foregroundStyle(.primary.opacity(0.74)).lineLimit(1) }
+            Text(air ? cabin ?? "空调" : lock)
+                .font(.system(size:air && cabin != nil ? 19:15,weight:.semibold,design:.rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.77)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            .accessibilityElement(children:.ignore)
+            .accessibilityLabel(air ? cabin.map{"车内温度 "+$0} ?? "空调" : lock)
     }
 
-    @ViewBuilder private var actions:some View {
-        ForEach(home.actions){item in
-            let ready = !store.isDemo && relay.marked(item)
-            Button {prompt.begin(item,relay:relay,store:store)} label:{
-                if floating {
-                    floatingLabel(item.compactLabel, symbol:item.symbol, add:!ready && !store.isDemo)
-                } else {
-                    VStack(spacing:7) {
-                        Image(systemName:item.symbol).font(.system(size:21,weight:.medium))
-                            .foregroundStyle(Color.accentColor).frame(height:23)
-                        Text(item.compactLabel).font(.footnote.weight(.medium)).foregroundStyle(.primary)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2:1).minimumScaleFactor(0.72)
-                    }.padding(.horizontal,3).frame(maxWidth:.infinity,minHeight:64)
-                        .background(Color.accentColor.opacity(0.075),in:RoundedRectangle(cornerRadius:17,style:.continuous))
-                        .overlay(alignment:.topTrailing) {
-                            if !ready && !store.isDemo {
-                                Image(systemName:"plus.circle").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                                    .padding(5)
-                            }
-                        }
-                        .contentShape(Rectangle())
+    private func paired(_ first: CarAction, _ second: CarAction, signals: DuoSignals) -> some View {
+        let air = first == .airOn || first == .airOff
+        return VStack(spacing: 0) {
+            pairHeading(air:air,signals:signals)
+            HStack(spacing:0) {
+                ForEach([first,second]) { item in
+                    if item == second { Divider().frame(height:16) }
+                    key(item) { _ in
+                        Text(item.compactLabel).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.70)
+                            .frame(minWidth:44,maxWidth:.infinity,minHeight:44)
+                    }
                 }
-            }.buttonStyle(.plain).disabled(relay.opening)
-                .accessibilityIdentifier("garage.action."+item.id)
-                .accessibilityLabel(item.label)
-                .accessibilityValue(store.isDemo ? "仅演示":ready ? "已关联，点击后需确认":"配置快捷指令")
-        }
-        if floating {
-            Menu {
-                Button(action:openAll) {Label("全部车控",systemImage:"square.grid.2x2")}
-                    .accessibilityIdentifier("garage.controls")
-                Button(action:edit) {Label("编辑常用车控",systemImage:"slider.horizontal.3")}
-                    .accessibilityIdentifier("garage.edit")
-            } label:{
-                floatingLabel("更多",symbol:"ellipsis")
-            }
-            .menuIndicator(.hidden).buttonStyle(.plain)
-            .accessibilityLabel("全部车控与编辑").accessibilityIdentifier("garage.more")
+            }.background(Capsule().fill(.white.opacity(dark ? 0.11 : 0.64)))
+                .overlay(Capsule().strokeBorder(.white.opacity(dark ? 0.12 : 0.45),lineWidth:0.7))
+        }.frame(height:keyHeight-12)
+    }
+
+    private func single(_ item: CarAction, large: Bool = false) -> some View {
+        key(item) { ready in
+            VStack(spacing:0) {
+                ZStack {
+                    if item == .horn {
+                        Circle().stroke(blue.opacity(0.14), lineWidth:1).frame(width:44,height:44)
+                        Circle().fill(blue.opacity(0.10)).frame(width:34,height:34)
+                    }
+                    Image(systemName:item.symbol).font(.system(size:item == .horn ? 18:22,weight:.medium))
+                        .symbolRenderingMode(.monochrome).foregroundStyle(blue)
+                }.frame(height:46)
+                Text(item.compactLabel).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                    .lineLimit(large || item.compactLabel.count > 4 ? 2:1).minimumScaleFactor(0.74)
+                    .frame(minHeight:large ? 36 : 30)
+            }.padding(.horizontal,3).padding(.vertical,large ? 8:0)
+                .frame(maxWidth:.infinity,minHeight:large ? 100 : keyHeight-12)
+                .overlay(alignment:.topTrailing) {
+                    if item.needsHomeShortcut {
+                        Image(systemName:ready ? "arrow.up.right" : "plus.circle.fill")
+                            .font(.system(size:12,weight:.semibold)).foregroundStyle(.primary.opacity(0.75))
+                            .padding(4).accessibilityHidden(true)
+                    }
+                }
         }
     }
 
-    @ViewBuilder private var background:some View {
-        let shape=RoundedRectangle(cornerRadius:floating ? 30:24,style:.continuous)
-        if !floating {
-            shape.fill(.regularMaterial)
-        } else if opaque {
-            shape.fill(Color(uiColor:.secondarySystemBackground))
-        } else if #available(iOS 26,*) {
-            Color.clear.glassEffect(.regular,in:shape)
+    private var more: some View {
+        Menu {
+            Button(action:openAll) {Label("全部车控",systemImage:"square.grid.2x2")}
+                .accessibilityIdentifier("garage.controls")
+            Button(action:edit) {Label("编辑常用车控",systemImage:"slider.horizontal.3")}
+                .accessibilityIdentifier("garage.edit")
+        } label:{
+            Image(systemName:"ellipsis").font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                .frame(width:44,height:44).contentShape(Circle()).background(.primary.opacity(0.07),in:Circle())
+        }.menuIndicator(.hidden).buttonStyle(.plain)
+            .accessibilityLabel("全部车控与编辑").accessibilityIdentifier("garage.more")
+    }
+
+    private var heading: some View {
+        HStack(spacing: 2) {
+            Text("常用车控").font(.headline)
+            Spacer(minLength: 0)
+            Button(action:edit) {
+                Image(systemName:"slider.horizontal.3").font(.body.weight(.medium)).frame(width:44,height:44)
+            }.accessibilityLabel("编辑常用车控").accessibilityIdentifier("garage.edit")
+            Button(action:openAll) {
+                HStack(spacing:4){Text("全部车控");Image(systemName:"chevron.right").font(.caption.bold())}
+                    .font(.subheadline.weight(.medium)).frame(minHeight:44)
+            }.accessibilityLabel("车辆控制").accessibilityIdentifier("garage.controls")
+        }.buttonStyle(.plain).padding(.horizontal,4)
+    }
+
+    private func deck(width: CGFloat, at now: Date) -> some View {
+        let clusters = HomeCluster.layout(home.actions)
+        let gap: CGFloat = floating ? 10:8
+        let room = width - 16 - (floating ? 44+gap : 0) - CGFloat(clusters.count-1)*gap
+        let unit = max(52, room / CGFloat(home.actions.count))
+        let signals = DuoSignals(store:store,now:now)
+        return HStack(spacing:gap) {
+            ForEach(clusters) { group in
+                if let second = group.second {
+                    paired(group.first,second,signals:signals).frame(width:unit*2)
+                } else {
+                    single(group.first).frame(width:unit)
+                }
+            }
+            if floating {more}
+        }.padding(.horizontal,8).padding(.vertical,6).modifier(ControlGlass())
+    }
+
+    @ViewBuilder private var controls:some View {
+        if typeSize.isAccessibilitySize {
+            if floating {
+                ScrollView(.horizontal) {
+                    HStack(spacing:10) {
+                        ForEach(home.actions){item in single(item,large:true).frame(width:128).modifier(ControlGlass())}
+                        more
+                    }
+                }
+            } else {
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:125),spacing:9)],spacing:9) {
+                    ForEach(home.actions){item in single(item,large:true).modifier(ControlGlass())}
+                }
+            }
         } else {
-            shape.fill(.regularMaterial).overlay(shape.strokeBorder(.white.opacity(0.22)))
+            GeometryReader { geo in
+                TimelineView(.everyMinute) { _ in
+                    let now = Date()
+                    if geo.size.width < (floating ? 370 : 308) {
+                        ScrollView(.horizontal) {deck(width:geo.size.width,at:now)}.scrollIndicators(.hidden)
+                    } else {
+                        deck(width:geo.size.width,at:now)
+                    }
+                }
+            }.frame(height:keyHeight)
         }
     }
 
     var body:some View {
-        VStack(spacing:floating ? 3:7) {
-            if !floating {
-                HStack(spacing:14) {
-                    Text("常用车控").font(.headline)
-                    Spacer()
-                    Button(action:edit) {
-                        Image(systemName:"slider.horizontal.3").frame(width:40,height:40)
-                    }.accessibilityLabel("编辑常用车控").accessibilityIdentifier("garage.edit")
-                    Button(action:openAll){
-                        HStack(spacing:4){Text("全部车控");Image(systemName:"chevron.right").font(.caption.bold())}
-                            .font(.subheadline.weight(.medium)).frame(minHeight:40)
-                    }.accessibilityLabel("车辆控制").accessibilityIdentifier("garage.controls")
-                }.padding(.horizontal,5)
+        VStack(spacing: floating ? 6:4) {
+            if !floating {heading}
+            controls
+            if store.roadSignal || relay.hasMessage {
+                VStack(alignment:.leading,spacing:5) {
+                    if store.roadSignal {
+                        Label("有行驶信号或车况冲突，请停妥并等候新上报。",systemImage:"info.circle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if relay.hasMessage {
+                        ControlReceipt(relay:relay,store:store).accessibilityIdentifier("garage.receipt")
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,12).padding(.vertical,7)
+                    .background(.regularMaterial,in:RoundedRectangle(cornerRadius:18))
             }
-            if floating && typeSize.isAccessibilitySize {
-                ScrollView(.horizontal) {
-                    HStack(spacing:10) {actions}
-                }
-            } else {
-                let columns=floating ? home.actions.count+1:(typeSize.isAccessibilitySize ? 2:home.actions.count)
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:floating ? 2:8),count:columns),spacing:8) {
-                    actions
-                }
-            }
-            if store.isDemo {
-                Label("演示模式 · 不运行快捷指令",systemImage:"info.circle")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if relay.hasMessage {ControlReceipt(relay:relay,store:store).accessibilityIdentifier("garage.receipt")}
         }
-        .padding(.horizontal,floating ? 9:13).padding(.top,floating ? 7:4).padding(.bottom,floating ? 7:12)
-        .background {background}
         .onAppear {
             let saved=HomeActions(ids:UserDefaults.standard.stringArray(forKey:"garage.actions") ?? [])
             if home.actions != saved.actions {home=saved}
         }
         .sheet(isPresented:$editing) {
             HomeControlEditor(draft:home) { new in
-                guard !store.isDemo else {return}
                 home=new
                 UserDefaults.standard.set(new.actions.map(\.id),forKey:"garage.actions")
             }
@@ -599,12 +782,22 @@ private struct HomeControlEditor:View {
                 Section {
                     ForEach(draft.actions.indices,id:\.self){i in
                         Picker(selection:Binding(get:{draft.actions[i]},set:{ draft.replace(i,with:$0) })) {
-                            ForEach(CarAction.all){item in Text(item.label).tag(item)}
-                        } label:{Text("位置 \(i+1)")}
+                            Section("App 内车控") {
+                                ForEach(HomeActions.initial){item in Text(item.label).tag(item)}
+                            }
+                            Section("本机查看") {
+                                Text(CarAction.status.label).tag(CarAction.status)
+                            }
+                            Section("系统快捷指令 ↗") {
+                                ForEach(CarAction.all.filter(\.needsHomeShortcut)){item in Text(item.label+" ↗").tag(item)}
+                            }
+                        } label:{Label("位置 \(i+1)",systemImage:draft.actions[i].symbol)}
                             .pickerStyle(.navigationLink).accessibilityIdentifier("garage.slot.\(i)")
                     }
                 } header:{Text("从左到右")} footer:{
-                    Text("选择已有的动作会交换两个位置。加号表示需要先配置系统快捷指令。配置和编辑不会执行车控。")
+                    Text(draft.actions.contains(where:\.needsHomeShortcut)
+                         ? "↗ 通过系统快捷指令执行，＋ 表示尚未关联。选择已有动作可交换位置。"
+                         : "当前五项都在 App 内使用。选择已有动作可交换位置。")
                 }
                 Button("恢复默认排列"){draft=HomeActions(ids:[])}
             }
@@ -615,7 +808,7 @@ private struct HomeControlEditor:View {
                     Button("保存"){save(draft);dismiss()}.accessibilityIdentifier("garage.save")
                 }
             }
-        }
+        }.tint(Color(uiColor:.systemBlue))
     }
 }
 
@@ -627,6 +820,8 @@ struct ControlPanel: View {
     @State private var seat:CabinSeat = .driver
     @State private var prompt=ControlRequest()
     @State private var managing=false
+    @State private var shortcuts=false
+    @AppStorage(OwnerClimate.key) private var climateDefault=OwnerClimate.original.rawValue
     private var accent:Color {scheme == .dark ? Color(red:0.48,green:0.81,blue:1):Color(red:0,green:0.34,blue:0.71)}
     private var configured:Int {relay.consent.known.count}
 
@@ -634,7 +829,24 @@ struct ControlPanel: View {
         NavigationStack {
             GeometryReader { geo in
                 let wide = geo.size.width >= 604
-                if wide {
+                if !shortcuts {
+                    ScrollView {
+                        VStack(spacing:16) {
+                            summary
+                            if wide {
+                                HStack(alignment:.top,spacing:16) {
+                                    OwnerVehicleCard(store:store,wide:true){request(.status)}
+                                    VStack(spacing:14){climate;access}.frame(maxWidth:.infinity)
+                                }
+                            } else {
+                                OwnerVehicleCard(store:store,wide:false){request(.status)}
+                                climate;access
+                            }
+                            Text("非官方直连 · 每次操作都需确认车辆并验证机主身份。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }.padding(.horizontal,16).padding(.vertical,12)
+                    }
+                } else if wide {
                     HStack(alignment:.top,spacing:16) {
                         ScrollView {VStack(spacing:16){summary; access; climate; seats}.padding(.vertical,10)}
                         ScrollView {VStack(spacing:16){power; protection; configuration}.padding(.vertical,10)}
@@ -653,7 +865,7 @@ struct ControlPanel: View {
                 ToolbarItem(placement:.cancellationAction){
                     Button {dismiss()}label:{Image(systemName:"xmark")}.accessibilityLabel("返回座驾").accessibilityIdentifier("control.close")
                 }
-                if !store.isDemo {
+                if shortcuts && !store.isDemo {
                     ToolbarItem(placement:.primaryAction){
                         Button{managing=true}label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("管理快捷指令")
                     }
@@ -673,41 +885,59 @@ struct ControlPanel: View {
         .modifier(ControlPrompt(relay:relay,store:store,prompt:$prompt))
     }
 
-    private func request(_ item:CarAction) {prompt.begin(item,relay:relay,store:store)}
+    private func request(_ item:CarAction) {prompt.begin(item,relay:relay,store:store,official:shortcuts && item != .status)}
 
-    private var summary:some View{
-        VStack(alignment:.leading,spacing:9){
-            HStack {
-                Label("极氪汽车",systemImage:"car.side.fill").font(.headline)
-                Spacer()
-                if store.isDemo {
-                    Text("仅演示").font(.caption.weight(.medium))
-                }else{
-                    Button{managing=true}label:{
-                        Label("已关联 \(configured)/\(CarAction.all.count)",systemImage:"link").font(.caption.weight(.medium))
-                    }
-                }
+    private var summary:some View {
+        VStack(alignment:.leading,spacing:12){
+            Picker("车控方式",selection:$shortcuts) {
+                Text("App 内").tag(false)
+                Text("系统快捷指令 ↗").tag(true)
+            }.pickerStyle(.segmented).disabled(relay.opening)
+            if shortcuts {
+                Text("此页会在确认后打开系统快捷指令。已关联 \(configured)/\(CarAction.all.count) 项，请核对官方 App 当前选车。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            Text(store.isDemo ? "演示模式下不能运行或关联快捷指令。":"仅运行你手动关联的系统快捷指令。请先确认已停妥，执行结果以极氪 App 为准。")
-                .font(.subheadline).foregroundStyle(.secondary)
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,5)
+            if store.isDemo {
+                Text("演示模式 · 仅预览，无法发送指令").font(.footnote).foregroundStyle(.secondary)
+            } else if !shortcuts && !store.automaticChecks {
+                Text("请先在「更多 → 自动同步」启用手机直连。也可单独选择系统快捷指令。").font(.footnote).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private var access:some View{
         VStack(alignment:.leading,spacing:12) {
             title("车锁与寻车","lock.shield")
             pair(.lock,.unlock,first:"上锁",second:"解锁",icon1:"lock",icon2:"lock.open")
-            pair(.flash,.horn,first:"闪灯",second:"闪灯鸣笛")
-            Text("本机车型名称不会切换极氪 App 的选车。请确认已停妥和目标车辆，解锁需验证机主身份。")
+            if shortcuts {pair(.flash,.horn,first:"闪灯",second:"闪灯鸣笛")}
+            else {key(.horn,"鸣笛寻车","speaker.wave.2.fill")}
+            Text(store.roadSignal ? "车辆信号异常或仍在挡，请停妥并等待新上报。":"确认车辆已停妥。解锁前请到车旁，鸣笛前请留意周围。")
                 .font(.caption).foregroundStyle(.secondary)
         }.controlCard()
     }
     private var climate:some View{
         VStack(alignment:.leading,spacing:13){
-            title("空调","fan.fill")
+            HStack {
+                title("空调","fan.fill")
+                Spacer()
+                if !shortcuts {
+                    TimelineView(.periodic(from:.now,by:10)) { tick in
+                        if let value=store.remoteClimate,store.automaticChecks,store.syncError==nil,
+                           store.detailNote==nil,let frame=store.matchedFrame,frame.at==value.at,!frame.old(tick.date) {
+                            Text(value.on ? "远程空调 · 已开":"远程空调 · 已关").font(.subheadline.weight(.medium))
+                                .foregroundStyle(value.on ? accent:.secondary)
+                        }
+                    }
+                }
+            }
             pair(.airOn,.airOff,first:"打开空调",second:"关闭空调")
-            Divider()
-            title("方向盘加热","steeringwheel")
-            pair(.wheelOn,.wheelOff)
+            if shortcuts {
+                Divider()
+                title("方向盘加热","steeringwheel")
+                pair(.wheelOn,.wheelOff)
+            } else {
+                Label("常用 "+(OwnerClimate(rawValue:climateDefault) ?? .original).caption+" · 核对时可调",systemImage:"timer")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }.controlCard()
     }
     private var seats:some View{
@@ -733,8 +963,10 @@ struct ControlPanel: View {
                 }
             }
             pair(.chargeStart,.chargeStop,first:"开始充电",second:"停止充电")
-            Label(store.isDemo ? "模拟车况 · 仅供预览":"请在极氪 App 核对插枪与充电状态",systemImage:"powerplug")
-                .font(.subheadline.weight(.medium))
+            TimelineView(.periodic(from:.now,by:30)) { _ in
+                Label(store.matchedFrame?.powerLabel ?? "插枪与充电状态待确认",systemImage:"powerplug")
+                    .font(.subheadline.weight(.medium))
+            }
             Text("仅供参考，操作前请在极氪确认目标车辆、充电条件和费用。").font(.caption).foregroundStyle(.secondary)
         }.controlCard()
     }
@@ -743,23 +975,27 @@ struct ControlPanel: View {
             title("哨兵模式","shield.lefthalf.filled")
             pair(.sentryOn,.sentryOff)
             Divider()
-            Button {request(.status)}label:{
+            Button {request(.status)} label:{
+                Label("车况中心",systemImage:"car.side").frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:40)
+            }
+            Button {prompt.begin(.status,relay:relay,store:store,official:true)}label:{
                 HStack{
                     Image(systemName:"car.side.lock")
-                    Text("查看车辆状态")
+                    Text("通过极氪快捷指令查询")
                     Spacer()
-                    if !store.isDemo {Image(systemName:relay.marked(.status) ? "arrow.up.right":"plus.circle")}
+                    Image(systemName:relay.marked(.status) ? "arrow.up.right":"plus.circle")
                 }.font(.subheadline.weight(.semibold)).frame(minHeight:40)
             }.accessibilityIdentifier("control.status")
         }.controlCard()
     }
     private var configuration:some View{
         VStack(alignment:.leading,spacing:10){
-            Button {if store.isDemo {prompt.demoNotice=true}else{managing=true}} label: {
+            Button {managing=true} label: {
                 HStack{Label("管理快捷指令",systemImage:"slider.horizontal.3");Spacer();Image(systemName:"chevron.right")}
                     .font(.headline).frame(minHeight:36)
             }
-            Text(store.isDemo ? "连接车辆后，可逐项关联你自己创建的指令。":"默认未关联。请在系统「快捷指令」里核对同名指令、动作和参数，再逐项关联。")
+            .disabled(store.isDemo)
+            Text("请保留指令中的可取消提醒，并在运行前核对车辆。若提示找不到指令，请在系统「快捷指令」里搜索「极氪车主手记」，检查 iCloud 同步。")
                 .font(.footnote).foregroundStyle(.secondary)
         }.controlCard()
     }
@@ -770,18 +1006,19 @@ struct ControlPanel: View {
         HStack(spacing:10){key(a,first,icon1);key(b,second,icon2)}
     }
     private func key(_ item:CarAction,_ name:String,_ icon:String?)->some View{
-        let marked = !store.isDemo && relay.marked(item)
+        let native = !shortcuts && OwnerAction(rawValue:item.id) != nil
+        let marked=native || relay.marked(item)
         return Button{request(item)} label:{
             HStack(spacing:5){
                 if let icon{ Image(systemName:icon) }
                 Text(name)
-                if !marked && !store.isDemo {Image(systemName:"plus.circle").font(.caption)}
+                if !marked {Image(systemName:"plus.circle").font(.caption)}
             }.font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.82)
                 .frame(maxWidth:.infinity,minHeight:45).controlGlass(marked)
         }
         .buttonStyle(.plain).foregroundStyle(marked ? accent:Color.primary)
-        .accessibilityLabel(item.label).accessibilityValue(store.isDemo ? "仅演示":marked ? "已关联，点击后需确认":"配置快捷指令")
-        .disabled(relay.opening)
+        .accessibilityLabel(item.label).accessibilityValue(native ? "App 内执行，需验证身份":marked ? item.hint:"配置快捷指令")
+        .disabled(relay.opening || ((native || item.parkedOnly) && marked && store.roadSignal))
         .accessibilityIdentifier("control."+item.id)
     }
 }
@@ -894,5 +1131,153 @@ private extension View {
         if #available(iOS 26,*) {
             glassEffect(.regular.tint(marked ? Color.blue.opacity(0.18):Color.clear).interactive(),in:Capsule())
         }else{background(.thinMaterial,in:Capsule())}
+    }
+}
+
+// Initializer is restricted to this native control surface. No URL or intent
+// handler can supply an approval, a request body or a vehicle identifier.
+struct OwnerApproval:Sendable {
+    let review:OwnerReview
+    fileprivate init(_ review:OwnerReview) {self.review=review}
+}
+
+extension ControlRelay {
+    func executeOwner(_ review:OwnerReview,store:DriveStore) async {
+        guard preview==review.action,!opening,canDispatch() else {return}
+        preview=nil
+        clearReceipt()
+        opening=true
+        owner=OwnerFlight(review:review)
+        defer {opening=false}
+        let app=UIApplication.shared
+        func current()->Bool {
+            !Task.isCancelled && owner?.review.id==review.id && store.revision==review.revision &&
+                store.automaticChecks && app.applicationState == .active && app.isProtectedDataAvailable
+        }
+        func ready()->Bool {
+            current() && store.syncError==nil && store.detailNote==nil && !store.roadSignal &&
+                store.matchedFrame?.at==review.report && Date()<review.expires
+        }
+        guard ready() else {owner?.outcome = .notSent("车况或确认时间已变化，请重新核对。");return}
+        #if targetEnvironment(simulator)
+        owner?.outcome = .notSent("模拟器仅供演练，不会发送车控。")
+        return
+        #else
+        let context=LAContext()
+        context.localizedCancelTitle="取消操作"
+        authentication=context
+        defer {context.invalidate();if authentication===context {authentication=nil}}
+        let details=review.climate.map{"，"+$0.caption} ?? ""
+        let reason="核实机主身份并对尾号 "+review.suffix+" 的车辆执行"+review.action.title+details+"。"
+        let ok=try? await context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:reason)
+        guard ok==true,authentication===context else {owner?.outcome = .cancelled;return}
+        for _ in 0..<12 where app.applicationState == .inactive {
+            try? await Task.sleep(for:.milliseconds(100))
+        }
+        guard authentication===context,ready() else {
+            owner?.outcome = .notSent("页面、车辆或上报已变化，请重新核对。");return
+        }
+        authentication=nil
+        let started=Date()
+        owner?.started=started
+        owner?.outcome = .sending
+        // The anonymous hold also prevents an accidental repeat after relaunch.
+        UserDefaults.standard.set(started.timeIntervalSince1970+90,forKey:Self.delayKey)
+        let reply:PhoneReply
+        do {reply=try await PhoneFeed.shared.send(OwnerApproval(review))}
+        catch {
+            UserDefaults.standard.removeObject(forKey:Self.delayKey)
+            if owner?.review.id==review.id {
+                owner?.started=nil
+                owner?.outcome = .notSent(error.localizedDescription)
+            }
+            return
+        }
+        guard owner?.review.id==review.id else {return}
+        let outcome:OwnerOutcome
+        switch reply.status {
+        case "accepted":
+            guard let token=reply.ticket else {owner?.outcome = .unknown;return}
+            owner?.outcome = .pending
+            outcome=await pollOwner(token,review:review,store:store,until:started.addingTimeInterval(OwnerFlight.pollWindow))
+        case "denied": outcome = .denied
+        case "limited":outcome = .limited
+        default:outcome = .unknown
+        }
+        guard owner?.review.id==review.id else {return}
+        owner?.outcome=outcome
+        guard outcome == .done || outcome == .rejected || outcome == .denied else {return}
+        UserDefaults.standard.set(Date().timeIntervalSince1970+10,forKey:Self.delayKey)
+        guard outcome == .done,review.action != .horn else {return}
+        checking=Task { [weak self,weak store] in
+            for wait in [0,20,25] {
+                if wait>0 {do {try await Task.sleep(for:.seconds(wait))}catch{return}}
+                guard let self,let store,!Task.isCancelled,self.owner?.review.id==review.id,
+                    store.revision==review.revision,store.automaticChecks,
+                    UIApplication.shared.applicationState == .active,
+                    (store.phoneRetryAt ?? .distantPast)<=Date(),
+                    self.owner?.observation(store,now:Date()).matches != true else {return}
+                if let checked=store.phoneChecked {
+                    let delay=PhoneState.controlDelay(last:checked,now:Date())
+                    if delay>0 {do {try await Task.sleep(for:.seconds(delay))} catch {return}}
+                }
+                guard !Task.isCancelled,self.owner?.review.id==review.id,store.revision==review.revision,
+                      store.automaticChecks,UIApplication.shared.applicationState == .active,
+                      Date().timeIntervalSince(started)<=OwnerFlight.evidenceWindow,
+                      self.owner?.observation(store,now:Date()).matches != true else {return}
+                await store.refreshOwner(manual:true,afterControl:true)
+            }
+        }
+        #endif
+    }
+
+    private func pollOwner(_ token:String,review:OwnerReview,store:DriveStore,until:Date) async ->OwnerOutcome {
+        for i in 0..<15 {
+            let remaining=until.timeIntervalSinceNow
+            guard remaining>0 else {return .unknown}
+            do {try await Task.sleep(for:.seconds(min(i<4 ? 2:5,remaining)))} catch {return .unknown}
+            guard !Task.isCancelled,Date()<until,owner?.review.id==review.id,store.revision==review.revision,
+                  store.automaticChecks else {return .unknown}
+            // Keep the ticket only in this task. Inactive periods consume the
+            // same budget and never reissue an operation on foreground return.
+            guard UIApplication.shared.applicationState == .active,
+                  UIApplication.shared.isProtectedDataAvailable else {continue}
+            do {
+                let reply=try await PhoneFeed.shared.verdict(token,review:review,until:until)
+                guard Date()<=until,owner?.review.id==review.id,store.revision==review.revision else {return .unknown}
+                switch reply.status {
+                case "pending","network":continue
+                case "done":return .done
+                case "rejected":return .rejected
+                case "limited":return .limited
+                default:return .unknown
+                }
+            } catch PhoneIssue.busy {continue}
+            catch PhoneIssue.limited {return .limited}
+            catch {return .unknown}
+        }
+        return .unknown
+    }
+}
+
+// Same native review and cooldown as the garage, with a one-time climate selection.
+struct CommuteStartButton:View {
+    @ObservedObject var store:DriveStore
+    @ObservedObject var relay:ControlRelay
+    let choice:OwnerClimate
+    @State private var prompt=ControlRequest()
+    var body:some View {
+        VStack(spacing:8) {
+            Button {
+                prompt.begin(.airOn,relay:relay,store:store)
+            } label:{
+                Label("核对并开空调",systemImage:"fan.fill").font(.headline)
+                    .frame(maxWidth:.infinity,minHeight:36)
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .disabled(store.roadSignal || relay.opening)
+                .accessibilityIdentifier("commute.air")
+            if store.roadSignal { Text("请停妥后再操作").font(.footnote).foregroundStyle(.secondary) }
+            if relay.hasMessage {ControlReceipt(relay:relay,store:store)}
+        }.modifier(ControlPrompt(relay:relay,store:store,prompt:$prompt,climate:choice))
     }
 }

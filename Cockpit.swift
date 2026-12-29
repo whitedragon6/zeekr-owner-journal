@@ -37,6 +37,22 @@ struct Cockpit: View {
     @AppStorage("trip.reserve") private var reserve=15.0
     @ObservedObject var relay:ControlRelay
     @State private var showControls=false
+    @State private var showCommute=false
+    @AppStorage("commute.open.v1") private var commuteOpen=0.0
+    @State private var showPosition=false
+    @State private var showStations=false
+    @State private var billDraft:NewPaidBill.Draft?
+    @State private var compareStations=false
+    @State private var askMap=false
+    @State private var findStations=false
+    private func map(stations:Bool) {
+        guard store.automaticChecks else {
+            if stations && !store.isDemo {tool("stations")} else {overlay = .link}
+            return
+        }
+        findStations=stations
+        askMap=true
+    }
     @State private var selected:DuoPart?
     @State private var duoViewer=false
     @StateObject private var weather=DuoWeather()
@@ -80,6 +96,7 @@ struct Cockpit: View {
         TabView(selection:$store.tab) {
             ForEach(Deck.allCases,id:\.self){page in
                 content(page)
+                .ignoresSafeArea(.keyboard,edges:page == .cost && billDraft != nil ? .bottom:[])
                 .tabItem {Label(page.rawValue,systemImage:page.symbol)}
                 .tag(page)
             }
@@ -94,16 +111,20 @@ struct Cockpit: View {
             relay.foreground(store)
         }
         .onReceive(NotificationCenter.default.publisher(for:PhoneRefresh.changed).receive(on:RunLoop.main)){_ in
-            if foreground && store.phoneLinked {Task {await store.refreshOwner(manual:false)}}
+            if foreground && store.phoneLinked {Task {await store.refreshOwner(manual:false,cacheOnly:true)}}
         }
-        .onChange(of:store.synced?.issued){_,_ in relay.recordObservation(store)}
         .onChange(of:store.synced?.vehicle){_,_ in relay.clearReceipt()}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)){_ in foreground=false}
         .task(id:foreground) {
             guard foreground else {return}
             while !Task.isCancelled {
+                // A cancelled request may still be saving a refreshed session.
+                // Do not skip an entire polling period on a quick app switch.
+                while store.syncing {
+                    do {try await Task.sleep(for:.milliseconds(200))} catch {return}
+                }
                 await store.refreshOwner(manual:false)
-                let interval:TimeInterval=store.phoneLinked ? 30 : 60
+                let interval:TimeInterval=store.phoneLinked ? store.phoneInterval : 60
                 let retry=store.phoneRetryAt?.timeIntervalSinceNow ?? 0
                 let wait=retry>0 ? min(interval,retry+0.2) : interval
                 do {try await Task.sleep(for:.seconds(wait))}catch {return}
@@ -121,12 +142,40 @@ struct Cockpit: View {
             }
         }
         .fullScreenCover(isPresented:$showControls){ControlPanel(relay:relay,store:store)}
+        .fullScreenCover(isPresented:$showCommute){CommuteView(store:store,relay:relay,reserve:reserve)}
+        .onChange(of:commuteOpen,initial:true){_,stamp in
+            guard stamp>0 else {return}
+            commuteOpen=0
+            if (0...60).contains(Date().timeIntervalSince1970-stamp),!relay.opening,!showControls {
+                showCommute=true
+            }
+        }
+        .alert("本次使用车辆位置？",isPresented:$askMap) {
+            Button("取消",role:.cancel){}
+            if findStations {Button("只做费用对比"){tool("stations")}}
+            Button(findStations ? "查找附近充电站":"查看车辆位置") {
+                guard store.automaticChecks else {return}
+                if findStations {showStations=true} else {showPosition=true}
+            }
+        } message:{
+            Text("仅本次打开地图时读取车端最近位置，交给系统地图查询地址、附近站点或路线。离开页面清除，不写入车况历史。点高德按钮时才会打开高德并传递相应地点。")
+        }
+        .fullScreenCover(isPresented:$showStations,onDismiss:{
+            if compareStations {compareStations=false;tool("stations")}
+        }){StationPanel(store:store,compare:{compareStations=true})}
+        .fullScreenCover(isPresented:$showPosition){LocationPanel(store:store)}
+        .sheet(item:$billDraft) {draft in
+            NewPaidBill(kind:draft.kind,month:draft.month) {entry in
+                if store.isDemo {store.bills.append(entry)} else {store.mutateBill(entry,nil)}
+            }.tint(blue)
+        }
         .sheet(item:$overlay){item in detail(item)}
         .alert("未能保存",isPresented:Binding(get:{store.bookError != nil},set:{if !$0{store.bookError=nil}})) {Button("知道了",role:.cancel){}} message:{Text(store.bookError ?? "")}
     }
     var body:some View {
         sheets
         .onChange(of:backdrop){_,_ in selected=nil}
+        .onChange(of:reserve){_,_ in if store.toolPage != nil {store.updateWeb()}}
         .fullScreenCover(isPresented:$duoViewer) {
             GarageViewer(angle:$position,background:$backdrop,store:store)
         }
@@ -275,13 +324,15 @@ struct Cockpit: View {
             DuoPartPanel(part:part, signals:s, close:{selected=nil})
         }
         if (selected == nil || selected == .charge) && (s.isCharging || s.plugged==true) {
-            DuoChargeCard(signals:s,points:store.journey.points)
+            DuoChargeCard(signals:s,capacity:store.capacity,frames:store.frames,battery:store.latest?.batteryText ?? "—")
         }
     }
     private func vehicleState(_ s:DuoSignals)->some View {
+        let needsCharge = !s.isCharging && s.plugged != true && !store.stale && store.latest.map({$0.soc<=reserve})==true
+        let findStation = needsCharge && !s.isMoving && !store.roadSignal && store.automaticChecks && store.syncError==nil
         let text:String? = {
             if s.isMoving {return "行驶中 · 停妥后再操作"}
-            if !s.isCharging && store.latest.map({$0.soc<=reserve})==true && !store.stale {return "电量已达预留，请安排补能"}
+            if needsCharge {return findStation ? "已达预留电量 · 找充电站" : "电量已达预留，请安排补能"}
             if s.trunkOpen==true {return "上次上报 · 尾门开启"}
             if s.windows.contains(true) {return "上次上报 · 有车窗未关严"}
             if s.locked==false {return "上次上报 · 车门未锁"}
@@ -289,8 +340,10 @@ struct Cockpit: View {
         }()
         return Group {
             if let text {
-                Button { readings() } label:{
-                    Label(text,systemImage:s.isMoving ? "car.side":"exclamationmark.circle")
+                Button {
+                    if findStation {map(stations:true)} else {readings()}
+                } label:{
+                    Label(text,systemImage:findStation ? "ev.charger.fill" : s.isMoving ? "car.side":"exclamationmark.circle")
                         .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,alignment:.leading)
                 }.buttonStyle(.plain).duoCard(.orange)
             }
@@ -310,6 +363,7 @@ struct Cockpit: View {
                 action("tirepressure","四轮胎压",compact:true){inspect(.tyres)}
             }.duoCard()
             quickLinks(compact:true)
+            commuteEntry
             homeActions
             trend
         }
@@ -392,6 +446,11 @@ struct Cockpit: View {
                 HStack {
                     sceneTools
                     Spacer()
+                    if page == .home {
+                        Button {map(stations:true)} label:{
+                            Label("充电站",systemImage:"ev.charger.fill").padding(.horizontal,12).frame(height:40)
+                        }.duoCapsule().accessibilityIdentifier("duo.stations")
+                    }
                     Button{readings()}label:{Label("车况",systemImage:"list.bullet").padding(.horizontal,12).frame(height:40)}.duoCapsule()
                 }.padding(.horizontal,14)
                 panel(page,width:w-28,height:max(120,h-mid-185))
@@ -444,6 +503,7 @@ struct Cockpit: View {
                             }.pickerStyle(.segmented)
                         }
                         if store.section == .energy {
+                            if side != .trailing {commuteEntry}
                             if store.automatic && store.consumption.months.isEmpty {
                                 if side != .leading {
                                     VStack(alignment:.leading,spacing:12) {
@@ -481,7 +541,8 @@ struct Cockpit: View {
                             HistoryPane(journey:store.journey,picked:$store.picked,panel:side,toggle:store.toggle)
                         }
                     case .route:
-                        RoutePane(panel:side,soc:car?.soc,rate:store.rate,basis:store.basis,km:$km,round:$round,reserve:$reserve,stale:store.stale,sourceTime:store.currentNote,demo:store.isDemo,capacity:store.capacity,capacityText:store.capacityText,openStations:{tool("stations")})
+                        if side != .trailing {commuteEntry}
+                        RoutePane(panel:side,soc:car?.soc,rate:store.rate,basis:store.basis,km:$km,round:$round,reserve:$reserve,stale:store.stale,sourceTime:store.currentNote,demo:store.isDemo,capacity:store.capacity,capacityText:store.capacityText,openStations:{map(stations:true)})
                         if side != .leading {
                             if !store.isDemo && !store.automatic {
                                 Label("尚未开启自动同步。请前往「更多 → 自动同步」连接车辆。",systemImage:"info.circle").font(.footnote).foregroundStyle(.secondary).slab()
@@ -491,7 +552,7 @@ struct Cockpit: View {
                             }
                         }
                     case .cost:
-                        CostPane(panel:side,bills:store.bills,add:{if store.isDemo {store.bills.append($0)} else {store.mutateBill($0,nil)}},remove:{id in if store.isDemo {store.bills.removeAll{$0.id==id}} else {store.mutateBill(nil,id)}},openDetails:{tool("cost")},desk:short,reports:store.consumption.months)
+                        CostPane(panel:side,bills:store.bills,draft:$billDraft,remove:{id in if store.isDemo {store.bills.removeAll{$0.id==id}} else {store.mutateBill(nil,id)}},openDetails:{tool("cost")},desk:short,reports:store.consumption.months)
                     case .more:more(side)
                     }
                 }.padding(.horizontal,inset)
@@ -522,6 +583,7 @@ struct Cockpit: View {
                     HomeControls(relay:relay,store:store){showControls=true}
                     instruments(wide:wide)
                     quickLinks(compact:width<530)
+                    commuteEntry
                     if store.pendingShot && !store.automatic {action("doc.viewfinder","核对快捷指令截图","在本机确认读数"){tool("home")}.slab()}
                     if let error=store.lastError {action("exclamationmark.circle","本机记录",error){overlay = .link}.slab()}
                     if wide {
@@ -555,8 +617,10 @@ struct Cockpit: View {
         return HStack(spacing:compact ? 6:9){
             quick("car.side","车况"){readings()}
             quick("chart.xyaxis.line","能耗"){store.section = .energy;jump(.history)}
-            quick("arrow.triangle.2.circlepath","同步"){overlay = .link}
-            quick("ev.charger.fill","充电站"){tool("stations")}
+            if store.automaticChecks {
+                quick("mappin.and.ellipse","位置"){map(stations:false)}
+            } else {quick("arrow.triangle.2.circlepath","同步"){overlay = .link}}
+            quick("ev.charger.fill","充电站"){map(stations:true)}
             quick("parkingsign","停车"){tool("parking")}
         }
     }
@@ -566,7 +630,7 @@ struct Cockpit: View {
             layout {
                 HStack(alignment:.firstTextBaseline,spacing:0){
                     metric("预留后估算",distance.map(String.init) ?? "—","km",blue)
-                    metric("到达预留","\(Int(reserve))","%",.primary)
+                    metric("到达预留","\(reserve.formatted(.number.precision(.fractionLength(0...2))))","%",.primary)
                     TimelineView(.periodic(from:.now,by:60)) { tick in
                         let month=store.monthlyDistance(at:tick.date)
                         metric(month.partial && month.km != nil ? "本月已记录":"本月里程",
@@ -637,6 +701,9 @@ struct Cockpit: View {
             }.slab()
         }.buttonStyle(.plain)
     }
+    private var commuteEntry:some View {
+        CommuteEntry(store:store) {showCommute=true}
+    }
     private var homeActions:some View {
         VStack(spacing:2){
             action("cloud.sun","场景试算",compact:true){sceneKM=km>0 ? km*(round ? 2:1):30;showScenes=true}
@@ -669,12 +736,16 @@ struct Cockpit: View {
                     action("car.side","车况中心","查看上报时间、胎压和舱温"){readings()}
                 }
                 action("square.and.arrow.down","导入历史","月报、行程与文件"){reports()}
-                action("fan.fill","车辆控制","关联自己创建的快捷指令"){showControls=true}
+                action("fan.fill","车辆控制","App 内核对与系统快捷指令"){showControls=true}
                     .accessibilityIdentifier("more.controls")
                 action("arrow.triangle.2.circlepath","自动同步",store.isDemo ? "连接我的车":store.syncHint){overlay = .link}
                 action("photo.on.rectangle","爱车封面","在手机上选取照片"){overlay = .appearance}
                 action("waveform.path.ecg","个人续航",store.basis){overlay = .model}
                 separator
+                if store.automaticChecks {
+                    action("mappin.and.ellipse","车辆位置","本次使用地图"){map(stations:false)}
+                    action("ev.charger.fill","附近充电站","查站、路线与补能试算"){map(stations:true)}
+                }
                 action("bolt.circle","充电站对比"){tool("stations")}
                 action("parkingsign.circle","停车计时"){tool("parking")}
                 action("gauge.with.dots.needle.67percent","停车掉电与胎压"){tool("health")}
@@ -735,9 +806,17 @@ struct Cockpit: View {
                         }
                         LabeledContent("合格样本",value:"\(store.journey.eligibleCount) 段")
                         LabeledContent("样本里程",value:String(format:"%.1f km",store.journey.eligibleKM))
+                        if let error=store.journey.dropMAE {
+                            LabeledContent("实测回测 · \(store.journey.reviewed) 段",value:String(format:"平均差 %.1f 个百分点",error))
+                            Text("累计实测降幅满 100 个百分点后，用此前合格行程预测下一段同等里程的电量消耗。仅统计合格区间，未计入短途、断档和手动排除的行程。").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let blend=store.measuredEstimate,blend.measuredWeight<1 {
+                            LabeledContent("实测权重",value:blend.measuredWeight.formatted(.percent.precision(.fractionLength(0...1))))
+                            Text("先用历史月报的行驶电耗打底。合格行程累计每消耗 1 个百分点，实测权重就增加 1%，满 100 个百分点后只看实测。").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     Section {
-                        Text("连续行驶至少 20 km、电量下降至少 10 个百分点，按合格区间总里程除以总降幅。采样无法识别所有短暂停车或补电，可在历史中排除异常区间。没有有效样本时，月报按标称 \(store.capacityText) kWh 折算。实际续航受天气、路况和用车习惯影响。")
+                        Text("连续行驶至少 20 km、电量下降至少 10 个百分点，按合格区间总里程除以总降幅。两次里程增长相隔超过 10 分钟、停车掉电达到 2 个百分点或电量回升时分段。途中补过电可在历史中排除。没有有效样本时，月报按标称 \(store.capacityText) kWh 折算。实际续航受天气、路况和用车习惯影响。")
                         Button("能耗模型"){overlay=nil;store.section = .energy;jump(.history)}
                         Button("查看行驶历史"){overlay=nil;store.section = .rides;jump(.history)}
                         if !store.isDemo {Button("手动校准与实测"){overlay=nil;tool("range")}}

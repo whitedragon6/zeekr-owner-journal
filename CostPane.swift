@@ -49,7 +49,7 @@ private struct SpendGroup: Identifiable {
 struct CostPane: View {
     let panel: DrivePanel
     let bills: [LedgerItem]
-    let add: (LedgerItem) -> Void
+    @Binding var draft: NewPaidBill.Draft?
     let remove: (String) -> Void
     let openDetails: () -> Void
     var desk = false
@@ -60,8 +60,6 @@ struct CostPane: View {
     @AppStorage("ledger.month") private var selection = ""
     @AppStorage("ledger.filter") private var filter = ""
     @Environment(\.colorScheme) private var scheme
-    @State private var adding = false
-    @State private var category = "家充"
     @State private var removing: LedgerItem?
     @State private var expanded: String?
 
@@ -121,12 +119,7 @@ struct CostPane: View {
         .font(.system(.body, design: .rounded)).monospacedDigit()
         .foregroundStyle(Color.primary).tint(accent)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $adding) {
-            NewPaidBill(kind: category, month: month) { item in
-                select(String(item.date.prefix(7)))
-                add(item)
-            }.tint(accent)
-        }
+        .onChange(of: bills.count) { old, new in if new > old { expanded = nil } }
         .alert("删除这笔账单？", isPresented: Binding(get: { removing != nil },
             set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("删除", role: .destructive) { remove(item.id) }
@@ -187,8 +180,7 @@ struct CostPane: View {
     }
 
     private func begin(_ kind: String) {
-        category = kind
-        adding = true
+        draft = NewPaidBill.Draft(kind: kind, month: month)
     }
 
     @ViewBuilder private var recordButton: some View {
@@ -331,7 +323,15 @@ struct CostPane: View {
     }
 }
 
-private struct NewPaidBill: View {
+struct NewPaidBill: View {
+    struct Draft: Identifiable {
+        let id = UUID()
+        let kind: String
+        let month: String
+    }
+
+    @AppStorage("ledger.month") private var selection = ""
+    @AppStorage("ledger.filter") private var filter = ""
     let save: (LedgerItem) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var date: Date
@@ -353,39 +353,55 @@ private struct NewPaidBill: View {
         let charging = kind == "家充" || kind == "公充"
         let entry = LedgerItem.paid(date: date, kind: kind, amount: amount, energy: energy)
         NavigationStack {
-            Form {
-                Picker("类别", selection: $kind) {
-                    ForEach(LedgerItem.categories, id: \.self) { Text($0).tag($0) }
-                }
-                Section {
-                    LabeledContent("实付金额（元）") {
-                        TextField("0.00", text: $amount).keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing).focused($focus, equals: .amount)
+            VStack(spacing: 0) {
+                Form {
+                    Picker("类别", selection: $kind) {
+                        ForEach(LedgerItem.categories, id: \.self) { Text($0).tag($0) }
                     }
-                    if charging {
-                        LabeledContent("充入电量（kWh）") {
-                            TextField("必填", text: $energy).keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing).focused($focus, equals: .energy)
+                    Section {
+                        LabeledContent("实付金额（元）") {
+                            TextField("0.00", text: $amount).keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing).focused($focus, equals: .amount)
+                        }
+                        if charging {
+                            LabeledContent("充入电量（kWh）") {
+                                TextField("必填", text: $energy).keyboardType(.decimalPad)
+                                    .multilineTextAlignment(.trailing).focused($focus, equals: .energy)
+                            }
+                        }
+                    } footer: {
+                        if !amount.isEmpty && entry == nil {
+                            Text(charging ? "金额最多两位小数，充入电量须为 0.001 至 1000 度。" : "请填写有效金额，最多两位小数。")
                         }
                     }
-                } footer: {
-                    if !amount.isEmpty && entry == nil {
-                        Text(charging ? "金额最多两位小数，充入电量须为 0.001 至 1000 度。" : "请填写有效金额，最多两位小数。")
-                    }
+                    DatePicker("日期", selection: $date, in: ...Date(), displayedComponents: .date)
                 }
-                DatePicker("日期", selection: $date, in: ...Date(), displayedComponents: .date)
+                .scrollDismissesKeyboard(.interactively)
+                if focus != nil {
+                    HStack(spacing: 0) {
+                        if charging && focus == .amount {
+                            Button("下一项") { focus = .energy }.padding(.horizontal, 14).frame(minHeight: 44)
+                            Divider().frame(height: 18)
+                        }
+                        Button("完成") { focus = nil }.padding(.horizontal, 14).frame(minHeight: 44)
+                    }.duoCapsule().frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { _ in
+                focus = nil
+            }
             .navigationTitle("记一笔").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { if let entry { save(entry); dismiss() } }.disabled(entry == nil)
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    if charging && focus == .amount { Button("下一项") { focus = .energy } }
-                    Button("完成") { focus = nil }
+                    Button("保存") {
+                        guard let entry else { return }
+                        selection = String(entry.date.prefix(7))
+                        filter = ""
+                        save(entry)
+                        dismiss()
+                    }.disabled(entry == nil)
                 }
             }
         }
