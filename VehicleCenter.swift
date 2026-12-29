@@ -61,6 +61,11 @@ struct VehicleCenter: View {
                     LabeledContent("前轮",value:store.isDemo ? Self.front:pressures(0))
                     LabeledContent("后轮",value:store.isDemo ? Self.rear:pressures(2))
                 } header: {Text("胎压 · 左 / 右")}
+                if store.phoneHistory || store.isDemo {
+                    Section {
+                        TimelineView(.everyMinute) { tick in SentryIndicator(reading:store.sentryReading(at:tick.date)) }
+                    }
+                }
                 if store.phoneHistory {
                     Section("补能") {
                         TimelineView(.periodic(from:.now,by:15)){clock in

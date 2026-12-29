@@ -3,7 +3,10 @@ import LocalAuthentication
 
 // Native foreground controls have a smaller scope than the Shortcuts catalog.
 enum OwnerAction:String,CaseIterable,Identifiable,Sendable {
-    case airOn,airOff,lock,unlock,horn
+    case airOn,airOff,lock,unlock,horn,sentryOn,sentryOff
+    var sentryTarget:Bool? {
+        switch self {case .sentryOn:true;case .sentryOff:false;default:nil}
+    }
     var id:String {rawValue}
     var title:String {
         switch self {
@@ -12,6 +15,8 @@ enum OwnerAction:String,CaseIterable,Identifiable,Sendable {
         case .lock: "上锁"
         case .unlock: "解锁"
         case .horn: "鸣笛寻车"
+        case .sentryOn: "开启哨兵模式"
+        case .sentryOff: "关闭哨兵模式"
         }
     }
     var symbol:String {
@@ -21,6 +26,8 @@ enum OwnerAction:String,CaseIterable,Identifiable,Sendable {
         case .lock: "lock.fill"
         case .unlock: "lock.open.fill"
         case .horn: "speaker.wave.2.fill"
+        case .sentryOn: "shield.checkered"
+        case .sentryOff: "shield.slash.fill"
         }
     }
     var detail:String {
@@ -30,6 +37,54 @@ enum OwnerAction:String,CaseIterable,Identifiable,Sendable {
         case .lock: "锁上所有车门。请确认人员和钥匙都已离车。"
         case .unlock: "将解锁所有车门及后备箱。请确认本人在车辆旁。"
         case .horn: "车辆会闪灯并鸣笛。请确认附近没有人会受到惊扰。"
+        case .sentryOn: "请确认车辆已停妥、停车区域允许使用，开启后可能增加驻车用电。"
+        case .sentryOff: "关闭后哨兵将停止驻车监控。请核对车辆，确认要停止防护。"
+        }
+    }
+}
+
+// Distinguish a sentry setting from motion, locks, camera recordings and the command receipt.
+struct SentryReading: Equatable {
+    enum Phase { case unavailable, missing, conflict, previous, recent, waiting, demo }
+    let phase:Phase
+    let value:Bool?
+    let at:Date?
+
+    static func decode(_ raw:Double?) -> Bool? {
+        switch raw {
+        case 0: return false
+        case 1,2: return true
+        default: return nil
+        }
+    }
+
+    init(raw:Double?,reported:Date?,checked:Date?,now:Date,linked:Bool,conflict:Bool,
+         parked:Bool,pending:Date?=nil,demo:Bool=false) {
+        guard !demo else {phase = .demo;value=nil;at=nil;return}
+        guard linked else {phase = .unavailable;value=nil;at=nil;return}
+        guard !conflict else {phase = .conflict;value=nil;at=nil;return}
+        guard let reported,let checked,reported<=checked,checked<=now else {
+            phase = .missing;value=nil;at=nil;return
+        }
+        at=reported
+        if let pending,reported<=pending {
+            phase = .waiting;value=nil;return
+        }
+        value=Self.decode(raw)
+        guard value != nil else {phase = .missing;return}
+        phase=parked && now.timeIntervalSince(reported)<900 ? .recent:.previous
+    }
+
+    var current:Bool? {phase == .recent ? value:nil}
+    var text:String {
+        switch phase {
+        case .unavailable: "未连接"
+        case .missing: "待核实"
+        case .conflict: "上报冲突"
+        case .previous: value == true ? "上次已开":"上次已关"
+        case .recent: value == true ? "已开启":"已关闭"
+        case .waiting: "待新上报"
+        case .demo: "仅演示"
         }
     }
 }
@@ -62,6 +117,7 @@ struct OwnerClimate: RawRepresentable, Equatable, Sendable {
 
 enum OwnerIssue:Error,LocalizedError {
     case connect,expired,stale,park,doors,lock,conflict,retry
+    case sentryMissing,sentryUnchanged
     var errorDescription:String? {
         switch self {
         case .connect: "请在「更多 → 自动同步 → 手机直连」连接已获授权的副账号，再回到这里。"
@@ -72,6 +128,8 @@ enum OwnerIssue:Error,LocalizedError {
         case .lock: "当前锁止信号不足以确认已锁，请在车旁核对。"
         case .conflict: "同一时刻的车况存在冲突，请等候新上报。"
         case .retry: "尚未取得近期云端车况，请稍后重新核对。"
+        case .sentryMissing: "本次上报无法确认哨兵开关，请在极氪 App 核实。未发送指令。"
+        case .sentryUnchanged: "上报状态已经与目标一致，无需重复操作。未发送指令。"
         }
     }
 }
@@ -113,6 +171,10 @@ struct OwnerReview:Identifiable,Sendable {
             reportedState=locked ? "已锁":unlocked ? "未锁":nil
         case .airOn,.airOff:
             reportedState=sample.remoteClimate.map{$0 ? "远程空调开":"远程空调关"}
+        case .sentryOn,.sentryOff:
+            guard let raw=s["vstdModeStatus"],let on=SentryReading.decode(raw) else {throw OwnerIssue.sentryMissing}
+            guard on != action.sentryTarget else {throw OwnerIssue.sentryUnchanged}
+            reportedState=on ? "哨兵已开启":"哨兵已关闭"
         case .horn:reportedState=nil
         }
         self.action=action
@@ -187,6 +249,11 @@ struct OwnerFlight {
         case .airOn,.airOff:
             guard let climate=store.remoteClimate,climate.at==frame.at else {return ("新上报未提供远程空调开关状态。",nil)}
             return (stamp+(climate.on ? " 上报远程空调已开":" 上报远程空调已关"),climate.on == (review.action == .airOn))
+        case .sentryOn,.sentryOff:
+            guard let on=SentryReading.decode(store.sentryCode) else {
+                return ("新上报未确认哨兵状态，请在极氪 App 核对。",nil)
+            }
+            return (stamp+(on ? " 上报哨兵已开启":" 上报哨兵已关闭"),on==review.action.sentryTarget)
         case .horn:return ("",nil)
         }
     }
@@ -234,7 +301,7 @@ struct OwnerControlSheet:View {
     }
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var accent:Color {action == .unlock || action == .horn ? .orange:.accentColor}
+    private var accent:Color {action == .unlock || action == .horn || action == .sentryOff ? .orange:.accentColor}
 
     var body:some View {
         NavigationStack {

@@ -1,8 +1,8 @@
 # 极氪车主手记 · iPhone 安装与续签
 
-**[下载 1.5.0 Beta 1（构建 9）的未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.1/ZeekrOwnerJournal-1.5.0-beta.1-unsigned.ipa)** · [版本与校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)
+**[下载 1.5.0 Beta 2（构建 10）的未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.2/ZeekrOwnerJournal-1.5.0-beta.2-unsigned.ipa)** · [版本与校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.2)
 
-新增 [App 内车控](../README.md#app-内车控)。仅用获授权的分享副账号，先停留在演示模式了解操作和风险。
+新增 [哨兵状态和开关](../README.md#哨兵模式)。仅用获授权的分享副账号，先停留在演示模式了解操作和风险。
 
 需要 iOS 17 或更高版本。**安装时需要自行签名**，请保留 `.ipa` 后缀。1.5.0 包含嵌入式框架，签名工具需要一并签署。手机直连在安装后使用，日常采集无需 Mac 在线。希望保留旧版的车友可[下载 1.2.0 未签名 IPA（仅 Mac 同步）](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.2.0/ZeekrOwnerJournal-1.2.0-unsigned.ipa)。
 
@@ -14,7 +14,7 @@
 
 **先看演示就够了。** 新装后可以查看模拟车况，不用登录极氪。1.5.0 可在手机上[直接登录副账号](../README.md#手机直连)。旧版或选择 Mac 模式时，需[在自己的 Mac 上运行同步助手](../Collector/README.md)并开启 iCloud 云盘。
 
-1.5.0 Beta 1 安装包为 `ZeekrOwnerJournal-1.5.0-beta.1-unsigned.ipa`，共 61,173,837 字节。重新签名前的 SHA-256 为 `cee8288e638c5788f736fcc1085ffdc93edcbdf5c5f125a9a55fed1aec9b2198`。本版已做本地临时签名检查，尚未通过第三方签名工具实机安装验证。
+1.5.0 Beta 2 安装包为 `ZeekrOwnerJournal-1.5.0-beta.2-unsigned.ipa`，共 61,197,608 字节。重新签名前的 SHA-256 为 `48c36726f821d1ef9422cf2523973a3ad6461523fa3ac710c30a8146a2e1ace5`。本版已做本地临时签名检查，尚未通过第三方签名工具实机安装验证。
 
 ## 开始前
 
@@ -24,20 +24,20 @@
 - **升级前别删旧版。** 沿用原账户、安装工具和应用标识。切换签名可能出现第二个图标或丢失原配对。「更多 → 备份与恢复」只覆盖部分数据，不含自动车况、配对信息、原生月报、导入行程和座驾照片。备份文件未加密，请保存在自己控制的地方。
 
 <details>
-<summary>核对 1.5.0 Beta 1 试用包的 SHA-256</summary>
+<summary>核对 1.5.0 Beta 2 试用包的 SHA-256</summary>
 
 在下载目录执行对应命令，结果应与上方校验值一致，大小写可忽略。只校验重新签名前的原包。
 
 Mac 终端
 
 ```sh
-shasum -a 256 ZeekrOwnerJournal-1.5.0-beta.1-unsigned.ipa
+shasum -a 256 ZeekrOwnerJournal-1.5.0-beta.2-unsigned.ipa
 ```
 
 Windows PowerShell
 
 ```powershell
-Get-FileHash .\ZeekrOwnerJournal-1.5.0-beta.1-unsigned.ipa -Algorithm SHA256
+Get-FileHash .\ZeekrOwnerJournal-1.5.0-beta.2-unsigned.ipa -Algorithm SHA256
 ```
 
 </details>

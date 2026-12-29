@@ -64,6 +64,25 @@ struct VehicleSpec: Equatable {
         return (frame.at,value)
     }
     var detailNote:String? {synced?.signals?.isEmpty==true ? "同次上报存在冲突":nil}
+    func refreshForSentry() async {
+        guard automaticChecks,!roadSignal else {return}
+        await refreshOwner(manual:true)
+    }
+    var sentryCode:Double? {synced?.signals?["vstdModeStatus"]}
+    private var sentryAttempt:(revision:Int,started:Date)?
+    func markSentryRequest(_ started:Date?) {
+        objectWillChange.send()
+        sentryAttempt=started.map{(revision,$0)}
+    }
+    func sentryReading(at now:Date) -> SentryReading {
+        let point=latest
+        let frame=matchedFrame
+        let pending=sentryAttempt.flatMap{$0.revision==revision ? $0.started:nil}
+        return SentryReading(raw:sentryCode,reported:point?.at,checked:point?.checked,now:now,
+                             linked:automaticChecks && syncError==nil,conflict:detailNote != nil,
+                             parked:frame?["gearAutoStatus"]==0 && frame?["speed"]==0,
+                             pending:pending,demo:isDemo)
+    }
     var roadSignal:Bool {
         guard !isDemo,let last=latest,let fields=synced?.signals,
               (0...900).contains(Date().timeIntervalSince(last.at)) else {return false}
@@ -670,6 +689,9 @@ extension DriveStore {
         guard automaticChecks,revision==start,synced?.vehicle==label else {throw OwnerIssue.connect}
         guard syncError==nil,let frame=matchedFrame else {throw OwnerIssue.retry}
         guard detailNote==nil else {throw OwnerIssue.conflict}
+        if action.sentryTarget != nil,sentryReading(at:Date()).phase == .waiting {
+            throw OwnerIssue.retry
+        }
         return try await phoneFeed.review(action,label:label,reported:frame.at,revision:revision)
     }
 }

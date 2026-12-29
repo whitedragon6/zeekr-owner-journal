@@ -123,6 +123,7 @@ def _display_fields(data, now):
     take(safe, "centralLockingStatus", 2, integer=True)
     take(safe, "trunkOpenStatus", 1, integer=True)
     take(data.get("basic"), "speed", 500)
+    take(data.get("basic"), "vstdModeStatus", 255, integer=True)
     take(data.get("drivingBehaviourStatus"), "gearAutoStatus", 3, integer=True)
     take(climate, "temperatureUpdateTime", now, 10**12, integer=True)
     take(ev, "timeToFullyCharged", 2045, 1, integer=True)

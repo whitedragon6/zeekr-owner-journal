@@ -353,6 +353,7 @@ struct Cockpit: View {
         VStack(alignment:.leading,spacing:12){
             signalCards(s)
             vehicleState(s)
+            SentryBar(store:store,relay:relay,compact:true)
             DuoRangeCard(store:store,reserve:$reserve,explain:{overlay = .model})
             DuoMonthCard(store:store,now:now){store.section = .energy;jump(.history)}
             VStack(spacing:0) {

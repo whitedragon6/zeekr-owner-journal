@@ -159,7 +159,7 @@ struct PhoneState: Codable, Sendable {
             }
         }
         safetyFields=sample.signals?.filter { key,_ in
-            ["speed","gearAutoStatus","trunkOpenStatus","centralLockingStatus"].contains(key) ||
+            ["speed","gearAutoStatus","vstdModeStatus","trunkOpenStatus","centralLockingStatus"].contains(key) ||
                 key.hasPrefix("doorOpenStatus") || key.hasPrefix("doorLockStatus")
         }
         queue.append(observation)

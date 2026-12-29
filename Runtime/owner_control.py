@@ -1,4 +1,4 @@
-"""Five foreground-only owner actions. No queue, raw action, token refresh or resend.
+"""Seven foreground-only owner actions. No queue, raw action, token refresh or resend.
 
 Control builders and result semantics adapted from DmytroVA/zeekr-ha-integration
 2f24d0acca96, controls.py and commands.py. MIT, see bundled license.
@@ -18,6 +18,8 @@ _COMMANDS = {
     "lock": ("RDL", "stop", {"door": "all"}),
     "unlock": ("RDU", "start", {"door": "all"}),
     "horn": ("RHL", "", {"rhl": "horn-light-flash"}),
+    "sentryOn": ("RSM", "start", {"rsm": "6"}),
+    "sentryOff": ("RSM", "stop", {"rsm": "6"}),
 }
 
 class _OwnerHTTP(_HTTP):

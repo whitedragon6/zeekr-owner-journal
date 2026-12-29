@@ -8,6 +8,7 @@ final class PhoneExchange: @unchecked Sendable {
 
 final class DriveStore {
     var revision=1, automaticChecks=true
+    var sentryCode:Double?
     var synced:SyncedVehicle?
     var isDemo=false,connected=true
     var syncError:String?,detailNote:String?,matchedFrame:TelemetryFrame?
@@ -25,17 +26,18 @@ final class ControlRelay {
     @MainActor static func main() throws {
         let store=DriveStore(),relay=ControlRelay()
         let initial=HomeActions.initial
-        precondition(Set(initial.map{ $0.id })==Set(OwnerAction.allCases.map{ $0.id }))
-        precondition(Set(initial+[.status])==Set(CarAction.all.filter{ !$0.needsHomeShortcut }))
+        let native=initial+[.sentryOn,.sentryOff]
+        precondition(Set(native.map{ $0.id })==Set(OwnerAction.allCases.map{ $0.id }))
+        precondition(Set(native+[.status])==Set(CarAction.all.filter{ !$0.needsHomeShortcut }))
         relay.allowOwner=false
-        for action in initial {
+        for action in native {
             var denied=ControlRequest()
             denied.begin(action,relay:relay,store:store)
             precondition(denied.native==nil && denied.setup==nil && denied.selected==nil && !denied.vehicle)
         }
         precondition(relay.legacyCalls==0)
         relay.allowOwner=true
-        print("PASS 5 denied in-app reviews never fall back to shortcuts; 17 optional extensions correctly marked")
+        print("PASS 7 denied in-app reviews never fall back to shortcuts; 15 optional extensions correctly marked")
         let base=HomeCluster.layout(initial)
         precondition(base.count==3 && base[0].second == .airOff && base[1].second == .unlock && base[2].first == .horn)
         precondition(HomeActions(ids:["airOn","airOn","lock","unlock","horn"]).actions == initial)
@@ -67,7 +69,7 @@ final class ControlRelay {
             } else if item == .status {precondition(req.vehicle)}
             else {precondition(req.native==nil && req.selected==item)}
         }
-        precondition(OwnerAction.allCases.count==5)
+        precondition(OwnerAction.allCases.count==7)
         let now=Date(timeIntervalSince1970:1_800_000_000), vin="TESTVEH1CLE000001"
         let t:Int64=1_800_000_000_000
         var f=["gearAutoStatus":0.0,"speed":0,"centralLockingStatus":2,"trunkOpenStatus":0]
@@ -81,8 +83,24 @@ final class ControlRelay {
             state.safetyFields=f
             return state
         }
+        func reading(_ raw:Double?,age:TimeInterval=1,conflict:Bool=false,parked:Bool=true,
+                     linked:Bool=true,pending:Date?=nil)->SentryReading {
+            SentryReading(raw:raw,reported:now.addingTimeInterval(-age),checked:now,now:now,
+                          linked:linked,conflict:conflict,parked:parked,pending:pending)
+        }
+        precondition(reading(0).current==false && reading(1).current==true && reading(2).current==true)
+        for unknown:Double? in [nil,3,4,255,-1,.nan,1.5,.infinity] {
+            precondition(reading(unknown).current==nil && reading(unknown).phase == .missing)
+        }
+        precondition(reading(1,age:900).current==nil && reading(1,age:900).value==true)
+        precondition(reading(0,age:-1).current==nil && reading(1,parked:false).current==nil)
+        precondition(reading(1,conflict:true).value==nil && reading(1,linked:false).value==nil)
+        precondition(reading(0,pending:now).phase == .waiting)
+        precondition(reading(1,pending:now.addingTimeInterval(-2)).current==true)
+        print("PASS sentry readings, unsupported modes, age, waiting, conflicts and driving")
         var cases=0
         for action in OwnerAction.allCases {
+            f["vstdModeStatus"]=action == .sentryOff ? 1:0
             let car=data()
             let review=try OwnerReview(action,state:car,revision:1,now:now)
             precondition(review.suffix=="000001" && review.action==action)
@@ -120,6 +138,15 @@ final class ControlRelay {
                 precondition((try? OwnerReview(action,state:old,revision:1,now:now))==nil)
                 cases+=1
             }
+            if let goal=action.sentryTarget {
+                reject{$0.safetyFields=nil}
+                reject{$0.safetyFields?.removeValue(forKey:"speed")}
+                reject{$0.safetyFields?.removeValue(forKey:"gearAutoStatus")}
+                reject{$0.safetyFields?.removeValue(forKey:"vstdModeStatus")}
+                for raw:Double? in [nil,goal ? 1:0,3,4,-1,1.5,255] {
+                    reject{$0.safetyFields?["vstdModeStatus"]=raw;$0.queue[0].signals?["vstdModeStatus"]=raw}
+                }
+            }
             if action == .unlock || action == .lock {
                 reject{$0.queue[0].signals?["trunkOpenStatus"]=1}
                 reject{$0.queue[0].signals?["doorOpenStatusDriver"]=1}
@@ -140,7 +167,7 @@ final class ControlRelay {
         precondition(split.queue.last?.signals?.count==2)
         precondition((try? OwnerReview(.airOn,state:split,revision:1,now:now))==nil)
         store.isDemo=true
-        for item in initial {
+        for item in native {
             var request=ControlRequest()
             request.begin(item,relay:relay,store:store)
             precondition(request.demoNotice && request.native==nil && request.selected==nil)
@@ -157,6 +184,7 @@ final class ControlRelay {
         f["centralLockingStatus"]=2
         // A brand new observation from a different trip used to rewrite a completed receipt.
         for action in OwnerAction.allCases {
+            f["vstdModeStatus"]=action == .sentryOff ? 1:0
             let review=try OwnerReview(action,state:data(),revision:1,now:now)
             var flight=OwnerFlight(review:review,outcome:.done,started:now)
             precondition(flight.receiptDeadline==now.addingTimeInterval(60))
@@ -164,12 +192,13 @@ final class ControlRelay {
                 let t=data(-1000*offset,-1000*offset).queue[0].frame
                 store.matchedFrame=t
                 store.remoteClimate=(t.at,false)
+                store.sentryCode=1
                 let stamp=max(now,t.at)
                 let valid=action != .horn && offset>0 && offset<=180
                 store.synced=try SyncedVehicle(batch:data(-1000*offset,-1000*offset).batch(since:nil),previous:nil,now:stamp)
                 let observation=flight.observation(store,now:stamp)
                 precondition((observation.matches != nil)==valid)
-                if valid {precondition(observation.matches==(action == .lock || action == .airOff))}
+                if valid {precondition(observation.matches==(action == .lock || action == .airOff || action == .sentryOn))}
                 else {precondition(!flight.detail(store,now:stamp).contains("与请求不符"))}
                 precondition(flight.observation(store,now:stamp.addingTimeInterval(181)).matches==nil)
             }
@@ -202,6 +231,6 @@ final class ControlRelay {
         var swapped=wrong
         swapped.binding=original.binding
         precondition((try? original.check(swapped,now:now))==nil)
-        print("PASS 23 action routes, 5 native previews, demo mode, explicit shortcut route,",cases,"blocked samples, partial replies, wrong vehicle and climate conflicts")
+        print("PASS 23 action routes, 7 native previews, demo mode, explicit shortcut route,",cases,"blocked samples, partial replies, wrong vehicle and climate conflicts")
     }
 }

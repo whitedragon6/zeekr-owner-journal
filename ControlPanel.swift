@@ -68,7 +68,7 @@ enum CarAction: Hashable, Identifiable {
     }
 
     var parkedOnly:Bool {
-        switch self {case .lock,.unlock,.flash,.horn:true;default:false}
+        switch self {case .lock,.unlock,.flash,.horn,.sentryOn,.sentryOff:true;default:false}
     }
     @MainActor func blocked(in store:DriveStore)->Bool {
         guard parkedOnly, !store.isDemo, let snapshot=store.synced,
@@ -123,7 +123,7 @@ struct ShortcutRun {
         outcome==nil && (0...90).contains(date.timeIntervalSince(started))
     }
     var canCheck:Bool {
-        switch action {case .lock,.unlock,.chargeStart,.chargeStop,.airOn,.airOff:true;default:false}
+        switch action {case .lock,.unlock,.chargeStart,.chargeStop,.airOn,.airOff,.sentryOn,.sentryOff:true;default:false}
     }
     // Bound active readbacks even when the app repeatedly returns to foreground.
     static let readOffsets:[TimeInterval]=[0,12,32]
@@ -285,6 +285,10 @@ private extension CarAction {
             guard !state.lockInferred,let locked=state.locked else {return nil}
             matched=locked == (run.action == .lock)
             status=locked ? "已锁":"未锁"
+        case .sentryOn,.sentryOff:
+            guard let on=store.sentryReading(at:now).current else {return nil}
+            matched=on == (run.action == .sentryOn)
+            status=on ? "哨兵已开启":"哨兵已关闭"
         case .airOn,.airOff:
             guard let stamp=store.synced?.signals?["temperatureUpdateTime"],stamp>run.started.timeIntervalSince1970*1000,
                   stamp<=point.checked.timeIntervalSince1970*1000,let cabin=state.cabin else {return nil}
@@ -421,15 +425,15 @@ private extension CarAction {
             guard !store.isDemo, UIApplication.shared.applicationState == .active else {
                 result="已取消，未运行快捷指令。";return
             }
-            if item == .unlock {
+            if item == .unlock || item == .sentryOn || item == .sentryOff {
                 let context=LAContext()
                 authentication=context
                 defer {authentication=nil; context.invalidate()}
                 let ok=try? await context.evaluatePolicy(.deviceOwnerAuthentication,
-                    localizedReason:"核验身份后，将尝试运行你关联的车辆解锁快捷指令。")
-                guard ok==true,authentication===context else {result="未通过身份验证，未请求解锁。";return}
+                    localizedReason:"核验身份后，将运行已关联的「"+item.label+"」快捷指令。")
+                guard ok==true,authentication===context else {result="未通过身份验证，未运行快捷指令。";return}
                 if UIApplication.shared.applicationState == .inactive {try? await Task.sleep(for:.milliseconds(300))}
-                guard authentication===context else {result="解锁已取消。";return}
+                guard authentication===context else {result="验证已取消。";return}
             }
             guard UIApplication.shared.applicationState == .active, now<=until,marked(item),
                   !store.isDemo,!item.blocked(in:store),store.synced?.vehicle==vehicle else {
@@ -572,6 +576,111 @@ private struct ControlGlass: ViewModifier {
         } else {
             content.background(.regularMaterial,in:shape)
                 .overlay(shape.strokeBorder(.white.opacity(0.25),lineWidth:0.7))
+        }
+    }
+}
+
+// Selection follows a fresh vehicle report. A tap only opens the review sheet.
+struct SentryIndicator:View {
+    let reading:SentryReading
+    private var status:String {
+        guard let at=reading.at else {return reading.text}
+        let stamp=at.formatted(date:Calendar.current.isDateInToday(at) ? .omitted:.numeric,time:.shortened)
+        return reading.text+" · "+stamp+" 上报"
+    }
+    var body:some View {
+        HStack(spacing:10) {
+            let active=reading.current==true
+            Image(systemName:active ? "checkmark.shield.fill":"shield")
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size:22,weight:.medium))
+                .foregroundStyle(active ? Color.teal:Color.secondary)
+                .frame(width:36,height:36)
+                .background((active ? Color.teal:Color.secondary).opacity(0.11),in:Circle())
+                .accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:3) {
+                Text("哨兵模式").font(.subheadline.weight(.semibold))
+                Text(status).font(.caption).monospacedDigit()
+                    .foregroundStyle(reading.phase == .waiting || reading.phase == .conflict ? Color.orange:Color.secondary)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
+        }.accessibilityElement(children:.combine).accessibilityIdentifier("sentry.status")
+    }
+}
+
+struct SentryBar:View {
+    @ObservedObject var store:DriveStore
+    @ObservedObject var relay:ControlRelay
+    var compact=false
+    @State private var prompt=ControlRequest()
+    @Environment(\.dynamicTypeSize) private var size
+
+    private func choices(_ reading:SentryReading)->some View {
+        HStack(spacing:2) {
+            ForEach([false,true],id:\.self) { target in
+                let active=reading.current==target
+                let item:CarAction=target ? .sentryOn:.sentryOff
+                Button {
+                    let fresh=store.sentryReading(at:Date())
+                    guard fresh.current != target,fresh.phase != .waiting,!relay.opening else {return}
+                    prompt.begin(item,relay:relay,store:store)
+                } label:{
+                    Text(target ? "开启":"关闭").font(.subheadline.weight(active ? .semibold:.medium))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(minWidth:52,minHeight:44)
+                        .foregroundStyle(active ? Color.accentColor:Color.primary)
+                        .background {
+                            if active {
+                                Capsule().fill(Color(uiColor:.systemBackground))
+                                    .padding(.vertical,3).shadow(color:.black.opacity(0.09),radius:2,y:1)
+                            }
+                        }.contentShape(Capsule())
+                }.buttonStyle(.plain)
+                .accessibilityLabel(item.label).accessibilityValue(active ? "上报状态":"核对后操作")
+                .accessibilityAddTraits(active ? .isSelected:[])
+                .accessibilityIdentifier("control."+item.id)
+                .disabled(active || store.roadSignal || relay.opening || reading.phase == .waiting)
+            }
+        }.padding(.horizontal,3).background(.secondary.opacity(0.10),in:Capsule())
+    }
+
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:15)) { tick in
+            let reading=store.sentryReading(at:tick.date)
+            VStack(alignment:.leading,spacing:8) {
+                let layout=size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)):AnyLayout(HStackLayout(spacing:6))
+                layout {
+                    SentryIndicator(reading:reading).frame(maxWidth:.infinity,alignment:.leading)
+                    HStack(spacing:4) {
+                        if !compact && store.automaticChecks {
+                            Button {Task {await store.refreshForSentry()}} label:{
+                                Image(systemName:"arrow.clockwise").frame(width:44,height:44)
+                            }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                .accessibilityIdentifier("sentry.refresh").accessibilityLabel("刷新哨兵状态")
+                                .disabled(relay.opening || store.roadSignal)
+                        }
+                        choices(reading)
+                    }
+                }
+                if !compact {
+                    Text(reading.explanation).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            .padding(.horizontal,14).padding(.vertical,compact ? 7:13).modifier(ControlGlass())
+        }.modifier(ControlPrompt(relay:relay,store:store,prompt:$prompt))
+    }
+}
+
+private extension SentryReading {
+    var explanation:String {
+        switch phase {
+        case .demo:"演示模式不连接车，不会发送指令。"
+        case .missing,.conflict:"未取得明确的开关信号。请刷新车况，或在极氪 App 核对。"
+        case .previous:"仅供回看。操作前需在 15 分钟内上报 P 挡和零车速。"
+        case .waiting:"已请求更改，等待新的车辆上报。请在极氪 App 核实。"
+        case .unavailable:"请检查手机直连和同步状态。"
+        case .recent:"状态取自车辆上报。开关已开启不代表正在录像。"
         }
     }
 }
@@ -745,6 +854,7 @@ struct HomeControls:View {
         VStack(spacing: floating ? 6:4) {
             if !floating {heading}
             controls
+            if !floating {SentryBar(store:store,relay:relay,compact:true)}
             if store.roadSignal || relay.hasMessage {
                 VStack(alignment:.leading,spacing:5) {
                     if store.roadSignal {
@@ -783,7 +893,7 @@ private struct HomeControlEditor:View {
                     ForEach(draft.actions.indices,id:\.self){i in
                         Picker(selection:Binding(get:{draft.actions[i]},set:{ draft.replace(i,with:$0) })) {
                             Section("App 内车控") {
-                                ForEach(HomeActions.initial){item in Text(item.label).tag(item)}
+                                ForEach(HomeActions.initial + [.sentryOn,.sentryOff]){item in Text(item.label).tag(item)}
                             }
                             Section("本机查看") {
                                 Text(CarAction.status.label).tag(CarAction.status)
@@ -836,10 +946,11 @@ struct ControlPanel: View {
                             if wide {
                                 HStack(alignment:.top,spacing:16) {
                                     OwnerVehicleCard(store:store,wide:true){request(.status)}
-                                    VStack(spacing:14){climate;access}.frame(maxWidth:.infinity)
+                                    VStack(spacing:14){SentryBar(store:store,relay:relay);climate;access}.frame(maxWidth:.infinity)
                                 }
                             } else {
                                 OwnerVehicleCard(store:store,wide:false){request(.status)}
+                                SentryBar(store:store,relay:relay)
                                 climate;access
                             }
                             Text("非官方直连 · 每次操作都需确认车辆并验证机主身份。")
@@ -972,7 +1083,8 @@ struct ControlPanel: View {
     }
     private var protection:some View{
         VStack(alignment:.leading,spacing:12){
-            title("哨兵模式","shield.lefthalf.filled")
+            TimelineView(.everyMinute) { tick in SentryIndicator(reading:store.sentryReading(at:tick.date)) }
+            Text("以下操作会打开已关联的系统快捷指令。").font(.caption).foregroundStyle(.secondary)
             pair(.sentryOn,.sentryOff)
             Divider()
             Button {request(.status)} label:{
@@ -1179,6 +1291,7 @@ extension ControlRelay {
         }
         authentication=nil
         let started=Date()
+        if review.action.sentryTarget != nil {store.markSentryRequest(started)}
         owner?.started=started
         owner?.outcome = .sending
         // The anonymous hold also prevents an accidental repeat after relaunch.
@@ -1188,6 +1301,7 @@ extension ControlRelay {
         catch {
             UserDefaults.standard.removeObject(forKey:Self.delayKey)
             if owner?.review.id==review.id {
+                if review.action.sentryTarget != nil {store.markSentryRequest(nil)}
                 owner?.started=nil
                 owner?.outcome = .notSent(error.localizedDescription)
             }
@@ -1205,6 +1319,9 @@ extension ControlRelay {
         default:outcome = .unknown
         }
         guard owner?.review.id==review.id else {return}
+        if review.action.sentryTarget != nil && (outcome == .rejected || outcome == .denied) {
+            store.markSentryRequest(nil)
+        }
         owner?.outcome=outcome
         guard outcome == .done || outcome == .rejected || outcome == .denied else {return}
         UserDefaults.standard.set(Date().timeIntervalSince1970+10,forKey:Self.delayKey)

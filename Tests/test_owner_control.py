@@ -45,7 +45,8 @@ class TestDirect(unittest.TestCase):
     def test_fixed_templates(self):
         expected={'airOn':('ZAF','',{'AC':True,'AC.temp':'22.0','AC.duration':15}),
                   'airOff':('ZAF','',{'AC':False}),'lock':('RDL','stop',{'door':'all'}),
-                  'unlock':('RDU','start',{'door':'all'}),'horn':('RHL','',{'rhl':'horn-light-flash'})}
+                  'unlock':('RDU','start',{'door':'all'}),'horn':('RHL','',{'rhl':'horn-light-flash'}),
+                  'sentryOn':('RSM','start',{'rsm':'6'}),'sentryOff':('RSM','stop',{'rsm':'6'})}
         for action,(service,cmd,params) in expected.items():
             wire.reset_mock()
             fields=dict(halfDegrees=44,minutes=15) if action=='airOn' else {}
@@ -58,6 +59,34 @@ class TestDirect(unittest.TestCase):
             self.assertNotIn(CAR,url)
             self.assertEqual(json.loads(body),dict(serviceId=service,command=cmd,
                  setting=dict(serviceParameters=[dict(key=k,value=v) for k,v in params.items()])))
+    def test_sentry_has_no_generic_write_or_implicit_retry(self):
+        for action in ("sentryOn","sentryOff"):
+            for extra in [dict(rsm="0"),dict(command="toggle"),dict(minutes=15),dict(ticket="token")]:
+                self.assertEqual(run(value=action,**extra),{"status":"invalid"})
+            self.assertEqual(json.loads(readings.call(json.dumps(dict(BASE,op=action))))["status"],"invalid")
+        self.assertFalse(wire.called)
+        for action in ("sentryOn","sentryOff"):
+            for response in [OSError(),(403,b""),(429,b""),envelope({}),envelope({"vin":"TESTVEH1CLE000002","sessionId":"x"})]:
+                wire.reset_mock()
+                wire.side_effect=[response]
+                self.assertNotIn(run(value=action)["status"],("accepted","done"))
+                self.assertEqual(wire.call_count,1)
+
+    def test_sentry_does_not_infer_from_locks_or_usage_mode(self):
+        import time
+        for flag in [0,1,2,"0","1","2",3,4,None,False,True,"enabled","off"]:
+            basic={"speed":0,"usageMode":1}
+            if flag is not None:
+                basic["vstdModeStatus"]=flag
+            data={"basic":basic,"updateTime":int(time.time()*1000)-2000,
+                  "electricVehicleStatus":{"chargeLevel":70},"drivingSafetyStatus":{"centralLockingStatus":2}}
+            row=readings._reading(data,CAR)
+            value=row.get("signals",{}).get("vstdModeStatus")
+            expected=int(flag) if type(flag) in (str,int) and str(flag).isdigit() else None
+            self.assertEqual(value,expected)
+            self.assertNotIn("usageMode",row)
+        self.assertFalse(wire.called)
+
     def test_climate_bounds(self):
         for extra in [{},{'minutes':5},{'halfDegrees':48},{'halfDegrees':48,'minutes':5,'other':5},
                       {'halfDegrees':48,'minutes':5,'ticket':'never'}]:
