@@ -1,10 +1,12 @@
-# 极氪车主手记 · 1.5.0 Beta 2
+# 极氪车主手记 · 1.5.0 Beta 3
+
+构建 11 将焕新 001 示意车的充电口修正到左后侧。切换前侧、正侧、后侧视角或尾门状态改变时，充电标记和点按位置跟着车身移动。自选照片保持原样，其他车型和早期年款请以实车为准。
 
 车主自制的非官方 iPhone 用车助手。用自己的分享副账号连接车辆，直接在手机上查看车况与哨兵状态、估算短途用电、对比附近充电站。支持直板 iPhone 和 iPhone Duo，也保留原有的 Mac 与 iCloud 同步方式。
 
-[下载未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.2/ZeekrOwnerJournal-1.5.0-beta.2-unsigned.ipa) · [安装与续签](docs/ipa.md) · [下载源码](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.2/ZeekrOwnerJournal-1.5.0-beta.2-source.zip) · [校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.2/SHA256SUMS.txt) · [版本记录](https://github.com/whitedragon6/zeekr-owner-journal/releases)
+[下载未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/ZeekrOwnerJournal-1.5.0-beta.3-unsigned.ipa) · [安装与续签](docs/ipa.md) · [下载源码](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/ZeekrOwnerJournal-1.5.0-beta.3-source.zip) · [校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/SHA256SUMS.txt) · [版本记录](https://github.com/whitedragon6/zeekr-owner-journal/releases)
 
-> **试用前请看**　此版支持 App 内哨兵开关，操作可能真实影响车辆。使用了未经极氪官方授权或认证的社区接口，账号可能掉线、受限，功能也可能随接口变化失效。只想看界面可留在演示模式。可保留 [1.5.0 Beta 1](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)、[1.4.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.4.0-beta.2) 或 [1.2.0 稳定版](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.2.0)。
+> **试用前请看**　此版支持 App 内哨兵开关，操作可能真实影响车辆。使用了未经极氪官方授权或认证的社区接口，账号可能掉线、受限，功能也可能随接口变化失效。只想看界面可留在演示模式。可保留 [1.5.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.2)、[1.5.0 Beta 1](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)、[1.4.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.4.0-beta.2) 或 [1.2.0 稳定版](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.2.0)。
 
 <p align="center">
   <img src="docs/owner-home.png" width="35%" alt="Duo 合屏的座驾页与常用车控">
@@ -209,7 +211,7 @@ Mac 每分钟检查是否到点，通常约 5 分钟采集一次，近期有里�
 - 演示温区取自 [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) 的上海市中心 ERA5 日均温，含经整理的 Copernicus Climate Change Service（C3S）再分析数据，按北京时间匹配并分档。天气数据按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 署名，提供方未为本应用背书。
 - 手机登录、读取、App 内车控与 Mac 采集基于社区项目 [zeekr-ha-integration 的固定版本](https://github.com/DmytroVA/zeekr-ha-integration/tree/2f24d0acca96f6ed942f6542d291e03115316ac3/custom_components/zeekr_cloud/api)，保留[上游 MIT 许可](Collector/LICENSE.zeekr-ha-integration.txt)。
 
-**验证范围**　构建 10 已通过无签名 iOS 设备目标编译、合成数据测试和本地临时试签。直控仅用离线模拟、界面与拦截测试，未发送实车指令。真实副账号权限、车辆执行与回执、各车型兼容性、跨日后台调度、设备签名和跨设备 iCloud 仍需实测。嵌入运行库使用 [BeeWare Python 3.14](https://github.com/beeware/Python-Apple-support/releases/tag/3.14-b16) 和 BeeWare 提供的 iOS 依赖。cryptography 安装包标注为 47.0.0，运行时报告 47.0.0.dev1。程序包内附依赖许可。
+**验证范围**　构建 11 已通过无签名 iOS 设备目标编译、合成数据回归、临时试签和 5,184 组充电口布局检查。直控仅用离线模拟、界面与拦截测试，未发送实车指令。真实副账号权限、车辆执行与回执、各车型兼容性、跨日后台调度、设备签名和跨设备 iCloud 仍需实测。嵌入运行库使用 [BeeWare Python 3.14](https://github.com/beeware/Python-Apple-support/releases/tag/3.14-b16) 和 BeeWare 提供的 iOS 依赖。cryptography 安装包标注为 47.0.0，运行时报告 47.0.0.dev1。程序包内附依赖许可。
 
 ## 本地回归测试
 

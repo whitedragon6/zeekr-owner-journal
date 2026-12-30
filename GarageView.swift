@@ -281,6 +281,7 @@ struct GarageStage:View {
                             .mask(GaragePlace.asset(art).resizable())
                             .mask(LinearGradient(stops:[.init(color:.white,location:0.33),.init(color:.clear,location:0.40)],startPoint:.top,endPoint:.bottom))
                     }
+                    integratedInlet
                     windows
                 }
                 .compositingGroup()
@@ -700,10 +701,93 @@ extension GarageStage {
 }
 
 extension GarageStage {
-    private var socket:CGPoint {side ? at(0.282,0.507):rear ? at(0.126,0.483):at(0.607,0.476)}
+    // The integrated AC/DC inlet sits behind the rear axle on the driver's side.
+    // The open-tailgate layers have their own crop, so use the actual painted body.
+    private var socket:CGPoint {
+        if side {return hatch ? onBody(0.817,0.518):onBody(0.876,0.469)}
+        if rear {return hatch ? onBody(0.522,0.561):onBody(0.532,0.425)}
+        return onBody(0.945,0.446)
+    }
+
+    // Draw the updated fender and side camera in body coordinates, before night tinting.
+    // The front three-quarter artwork already includes the rear charging door.
+    private var integratedInlet:some View {
+        Canvas { context, size in
+            let wing:CGRect
+            let stops:[(CGFloat,UInt32)]
+            if side {
+                wing=hatch ? CGRect(x:0.235,y:0.517,width:0.049,height:0.075)
+                           : CGRect(x:0.254,y:0.465,width:0.053,height:0.087)
+                stops=[(0,0xe1d8d5),(0.30,0xeee3de),(0.53,0xfdf6ef),(0.56,0xfffbf6),(0.61,0xedded6),(1,0xe4d6ce)]
+            } else if rear {
+                wing=hatch ? CGRect(x:0.101,y:0.570,width:0.032,height:0.063)
+                           : CGRect(x:0.109,y:0.442,width:0.032,height:0.082)
+                stops=[(0,0xd7cac7),(0.27,0xf4ded4),(0.43,0xfff1d4),(0.47,0xfff8df),(0.52,0xe1c6b2),(1,0xd2bbad)]
+            } else {
+                wing=CGRect(x:0.588,y:0.437,width:0.040,height:0.074)
+                stops=[(0,0xdfc7bd),(0.30,0xebd7cf),(0.56,0xffebd4),(0.66,0xfff8d9),(0.73,0xffedcb),(1,0xe7c6b0)]
+            }
+            let box=wing.applying(CGAffineTransform(scaleX:size.width,y:size.height))
+            let gradient=Gradient(stops:stops.map { t,rgb in
+                .init(color:Color(red:Double(rgb >> 16)/255,green:Double((rgb >> 8)&255)/255,blue:Double(rgb&255)/255),location:t)
+            })
+            var skin=context
+            let slope:CGFloat=side ? 0.035:rear ? 0.15:0.21
+            let delta=box.height*slope/2
+            let paint=GraphicsContext.Shading.linearGradient(gradient,
+                startPoint:CGPoint(x:box.midX-delta,y:box.minY),endPoint:CGPoint(x:box.midX+delta,y:box.maxY))
+            var cover=Path()
+            cover.move(to:CGPoint(x:box.minX,y:box.minY))
+            cover.addLine(to:CGPoint(x:box.maxX-box.width*0.08,y:box.minY))
+            cover.addLine(to:CGPoint(x:box.maxX,y:box.maxY))
+            cover.addLine(to:CGPoint(x:box.minX+box.width*(side ? 0.27:rear ? 0.24:0.49),y:box.maxY))
+            cover.addLine(to:CGPoint(x:box.minX,y:box.midY-box.height*0.06))
+            cover.closeSubpath()
+            skin.addFilter(.blur(radius:max(0.45,box.height*0.032)))
+            skin.fill(cover,with:paint)
+            let lens=CGRect(x:box.minX+box.width*0.19,y:box.minY+box.height*0.38,width:box.width*0.64,height:box.height*0.22)
+            var trim=context
+            trim.translateBy(x:lens.midX,y:lens.midY)
+            trim.rotate(by:.degrees(side ? -1:-6))
+            let camera=Path(roundedRect:CGRect(x:-lens.width/2,y:-lens.height/2,width:lens.width,height:lens.height),cornerRadius:lens.height*0.27)
+                .applying(CGAffineTransform(a:1,b:0,c:0.32,d:1,tx:0,ty:0))
+            trim.fill(camera,with:.linearGradient(Gradient(colors:[Color(white:0.28),Color(white:0.04)]),
+                startPoint:CGPoint(x:0,y:-lens.height/2),endPoint:CGPoint(x:0,y:lens.height/2)))
+            trim.stroke(camera,with:.color(.white.opacity(0.4)),lineWidth:lens.height*0.05)
+            let eye=Path(ellipseIn:CGRect(x:lens.width*0.17,y:-lens.height*0.28,width:lens.height*0.56,height:lens.height*0.56))
+            trim.fill(eye,with:.color(.black))
+            trim.stroke(eye,with:.color(.white.opacity(0.34)),lineWidth:lens.height*0.07)
+            if side || rear {
+                let width=size.width*(side ? 0.047:0.043)*(hatch ? (side ? 0.94:1.0):1)
+                let height=width*(side ? 0.66:0.78)
+                let lid=Path(roundedRect:CGRect(x:-width/2,y:-height/2,width:width,height:height),cornerRadius:height*0.26)
+                var panel=context
+                panel.translateBy(x:socket.x-bodyRect.minX,y:socket.y-bodyRect.minY)
+                panel.rotate(by:.degrees(side ? 2:4))
+                let line=max(0.42,width*0.019)
+                panel.stroke(lid.offsetBy(dx:0,dy:line),with:.color(.white.opacity(0.66)),lineWidth:line)
+                panel.stroke(lid,with:.color(.black.opacity(0.51)),lineWidth:line)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var chargeDiameter:CGFloat {
+        // The taillight and the lid nearly coincide in the foreshortened view.
+        min(19,layerWidth*(side || rear ? 0.085:0.054))
+    }
+
+    @ViewBuilder var chargeGlyph:some View {
+        if signals.plugged==true || signals.isCharging {
+            Image(systemName:"bolt.fill").font(.system(size:chargeDiameter*0.59,weight:.bold))
+                .foregroundStyle(signals.isCharging ? .mint:.white)
+                .frame(width:chargeDiameter,height:chargeDiameter)
+                .background(.black.opacity(0.64),in:Circle())
+                .position(socket).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
     private var tail:CGPoint {
-        if hatch {return side ? onBody(0.882,0.215):rear ? onBody(0.798,0.13):at(0.958,0.34)}
-        return side ? at(0.942,0.430):rear ? at(0.803,0.419):at(0.952,0.425)
+        if hatch {return side ? onBody(0.882,0.215):rear ? onBody(0.798,0.13):onBody(0.909,0.155)}
+        return side ? at(0.942,0.430):rear ? at(0.803,0.419):onBody(0.961,0.403)
     }
     private var glassSpot:CGPoint {side ? at(0.663,0.308):rear ? at(0.421,0.264):at(0.803,0.315)}
     private var seat:CGPoint {side ? at(0.448,0.318):rear ? at(0.263,0.292):at(0.484,0.332)}
@@ -711,6 +795,9 @@ extension GarageStage {
 
     // All taps are resolved in vehicle coordinates. No control action is exposed here.
     private func hit(_ point:CGPoint)->DuoPart? {
+        if (signals.plugged==true || signals.isCharging) && hypot(point.x-socket.x,point.y-socket.y) <= chargeDiameter/2 {
+            return .charge
+        }
         let spots:[(DuoPart,CGPoint)]=[
             (.lock,handle),(.lock,backHandle),(.charge,socket),(.trunk,tail),
             (.cabin,seat),(.windows,glassSpot)
@@ -801,12 +888,7 @@ extension GarageStage {
             if signals.locked != nil || signals.lockInferred {
                 lockGlyph.position(handle).allowsHitTesting(false).accessibilityHidden(true)
             }
-            if signals.plugged==true || signals.isCharging {
-                Image(systemName:"bolt.fill").font(.system(size:11,weight:.bold))
-                    .foregroundStyle(signals.isCharging ? .mint:.white)
-                    .padding(4).background(.black.opacity(0.6),in:Circle())
-                    .position(socket).allowsHitTesting(false).accessibilityHidden(true)
-            }
+            chargeGlyph
             if selected == .tyres {wheelPins(inspect)}
         }.frame(width:w,height:h,alignment:.topLeading)
     }

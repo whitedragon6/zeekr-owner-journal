@@ -48,6 +48,7 @@ struct GarageViewer: View {
             let pose = live ?? camera
             ZStack(alignment: .topLeading) {
                 stage.overlay(alignment: .topLeading) {
+                    if !hidden {stage.chargeGlyph}
                     if !hidden && (signals.locked != nil || signals.lockInferred) { stage.lockGlyph.position(stage.handle).allowsHitTesting(false) }
                 }.id("\(angle).\(place)").transition(.opacity)
                     .animation(animation,value:place)
