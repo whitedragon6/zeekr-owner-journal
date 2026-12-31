@@ -404,6 +404,48 @@ private extension CarAction {
         guard let run,run.waiting(at:date) else {return nil}
         return max(1,Int(ceil(90-date.timeIntervalSince(run.started))))
     }
+    private static let verificationKey="controls.verifyOwner.v1"
+    @Published private(set) var requiresVerification=UserDefaults.standard.bool(forKey:verificationKey)
+    @Published private(set) var verificationNotice:String?
+    func setVerification(_ enabled:Bool) {
+        let app=UIApplication.shared
+        guard enabled != requiresVerification,!opening,preview==nil,
+              app.applicationState == .active,app.isProtectedDataAvailable else {return}
+        verificationNotice=nil
+        if enabled {
+            guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication,error:nil) else {
+                verificationNotice="无法开启，请先在系统设置中启用设备密码。";return
+            }
+            UserDefaults.standard.set(true,forKey:Self.verificationKey)
+            requiresVerification=true
+        } else {
+            opening=true
+            Task {
+                defer {opening=false}
+                guard await verifyOwner("关闭后，任何使用这台已解锁手机的人都能确认车控，包括解锁车辆。") else {
+                    verificationNotice="未完成验证，车控身份验证仍开启。";return
+                }
+                UserDefaults.standard.set(false,forKey:Self.verificationKey)
+                requiresVerification=false
+            }
+        }
+    }
+
+    private func verifyOwner(_ reason:String) async -> Bool {
+        let app=UIApplication.shared
+        guard app.applicationState == .active,app.isProtectedDataAvailable else {return false}
+        let context=LAContext()
+        context.localizedCancelTitle="取消操作"
+        authentication=context
+        defer {context.invalidate();if authentication===context {authentication=nil}}
+        let ok=try? await context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:reason)
+        guard ok==true,authentication===context else {return false}
+        for _ in 0..<12 where app.applicationState == .inactive {
+            try? await Task.sleep(for:.milliseconds(100))
+        }
+        return authentication===context && !Task.isCancelled && app.applicationState == .active && app.isProtectedDataAvailable
+    }
+
     private var authentication:LAContext?
     func stopAuthentication(){authentication?.invalidate();authentication=nil}
     func perform(_ item:CarAction,store:DriveStore) {
@@ -756,7 +798,7 @@ private struct VehicleCommandPair:View {
                     .accessibilityIdentifier((compact ? "garage.action.":"control.")+item.id)
                     .accessibilityLabel(item.label)
                     .accessibilityValue(current ? "上报状态":"")
-                    .accessibilityHint("先核对操作和车辆，确认后还需验证身份")
+                    .accessibilityHint(relay.requiresVerification ? "先核对操作和车辆，确认后还需验证身份":"请核对操作和车辆后确认")
                     .accessibilityAddTraits(current ? .isSelected:[])
                     .disabled(relay.opening || store.roadSignal)
             }
@@ -844,7 +886,7 @@ struct HomeControls:View {
             .disabled((native || item.parkedOnly) && ready && store.roadSignal)
             .accessibilityIdentifier("garage.action."+item.id)
             .accessibilityLabel(item.label)
-            .accessibilityValue(item == .status ? "打开本机车况中心" : native ? "App 内车控，需核对车辆和机主身份" : ready ? item.hint:"配置快捷指令")
+            .accessibilityValue(item == .status ? "打开本机车况中心" : native ? (relay.requiresVerification ? "App 内车控，需核对车辆和机主身份":"App 内车控，需核车确认") : ready ? item.hint:"配置快捷指令")
     }
 
     private func single(_ item: CarAction, large: Bool = false) -> some View {
@@ -1065,7 +1107,7 @@ struct ControlPanel: View {
                                 SentryBar(store:store,relay:relay)
                             }
                             if !store.isDemo {
-                                Text("非官方直连 · 逐次核车并验证身份")
+                                Text("非官方直连 · 每次操作均需核车确认")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }.padding(.horizontal,16).padding(.vertical,12)
@@ -1117,6 +1159,15 @@ struct ControlPanel: View {
                 Text("App 内").tag(false)
                 Text("系统快捷指令 ↗").tag(true)
             }.pickerStyle(.segmented).disabled(relay.opening)
+            if !shortcuts {
+                Toggle("车控前验证身份",isOn:Binding(get:{relay.requiresVerification},set:relay.setVerification))
+                    .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                    .disabled(relay.opening).accessibilityIdentifier("control.verification")
+                Text(relay.verificationNotice ?? (relay.requiresVerification
+                    ? "每次确认车控或关闭此开关时，需使用指纹、面容或设备密码。"
+                    : "任何使用这台已解锁手机的人都能确认车控，包括解锁车辆。"))
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
             if shortcuts {
                 Text("已关联 \(configured)/\(CarAction.all.count) 项。确认后跳转快捷指令，请先核对极氪 App 当前车辆。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -1235,7 +1286,7 @@ struct ControlPanel: View {
                 .frame(maxWidth:.infinity,minHeight:45).controlGlass(marked)
         }
         .buttonStyle(.plain).foregroundStyle(marked ? accent:Color.primary)
-        .accessibilityLabel(item.label).accessibilityValue(native ? "App 内执行，需验证身份":marked ? item.hint:"配置快捷指令")
+        .accessibilityLabel(item.label).accessibilityValue(native ? (relay.requiresVerification ? "App 内执行，需验证身份":"App 内执行，需核车确认"):marked ? item.hint:"配置快捷指令")
         .disabled(relay.opening || ((native || item.parkedOnly) && marked && store.roadSignal))
         .accessibilityIdentifier("control."+item.id)
     }
@@ -1381,21 +1432,14 @@ extension ControlRelay {
         owner?.outcome = .notSent("模拟器仅供演练，不会发送车控。")
         return
         #else
-        let context=LAContext()
-        context.localizedCancelTitle="取消操作"
-        authentication=context
-        defer {context.invalidate();if authentication===context {authentication=nil}}
-        let details=review.climate.map{"，"+$0.caption} ?? ""
-        let reason="核实机主身份并对尾号 "+review.suffix+" 的车辆执行"+review.action.title+details+"。"
-        let ok=try? await context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:reason)
-        guard ok==true,authentication===context else {owner?.outcome = .cancelled;return}
-        for _ in 0..<12 where app.applicationState == .inactive {
-            try? await Task.sleep(for:.milliseconds(100))
+        if requiresVerification {
+            let details=review.climate.map{"，"+$0.caption} ?? ""
+            let reason="核实机主身份并对尾号 "+review.suffix+" 的车辆执行"+review.action.title+details+"。"
+            guard await verifyOwner(reason) else {owner?.outcome = .cancelled;return}
         }
-        guard authentication===context,ready() else {
+        guard ready() else {
             owner?.outcome = .notSent("页面、车辆或上报已变化，请重新核对。");return
         }
-        authentication=nil
         let started=Date()
         if review.action.sentryTarget != nil {store.markSentryRequest(started)}
         owner?.started=started

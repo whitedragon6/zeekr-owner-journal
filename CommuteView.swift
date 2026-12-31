@@ -364,7 +364,7 @@ struct CommuteView:View {
             Text((advice.lead ?? 0)>0 ? "推荐 \(recommended.caption)。运行时长与提前量分开设置。":"可按需手动调整，设置只在本机保存。")
                 .font(.caption).foregroundStyle(.secondary)
             CommuteStartButton(store:store,relay:relay,choice:choice)
-            Text("使用手机直连时，核对车辆并验证身份后才提交，实际参数以车端为准。")
+            Text("使用手机直连时，核对车辆并确认后才提交，实际参数以车端为准。")
                 .font(.caption).foregroundStyle(.secondary)
         }.commuteCard()
     }

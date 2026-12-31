@@ -204,7 +204,7 @@ enum OwnerOutcome:Equatable {
     var busy:Bool {self == .verifying || self == .sending || self == .pending}
     var title:String {
         switch self {
-        case .verifying: "正在核验机主身份"
+        case .verifying: "正在核对车控请求"
         case .sending: "正在提交"
         case .pending: "已受理，等待执行回执"
         case .done: "服务回执显示完成"
@@ -351,10 +351,12 @@ struct OwnerControlSheet:View {
             do {
                 let verified=try await store.reviewControl(action)
                 guard !Task.isCancelled,self.error==nil else {return}
-                let device=LAContext()
-                showsTouchID=device.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil) &&
-                    device.biometryType == .touchID
-                device.invalidate()
+                if relay.requiresVerification {
+                    let device=LAContext()
+                    showsTouchID=device.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil) &&
+                        device.biometryType == .touchID
+                    device.invalidate()
+                }
                 review=verified
             } catch {
                 if !Task.isCancelled {self.error=error.localizedDescription}
@@ -398,13 +400,13 @@ struct OwnerControlSheet:View {
                         submitted=true
                         activeTask=Task {await relay.executeOwner(confirmed,store:store)}
                     } label:{
-                        Label(showsTouchID ? "用触控 ID 确认"+action.title:"确认"+action.title+"并验证身份",
-                              systemImage:showsTouchID ? "touchid":"lock.shield.fill")
+                        Label(relay.requiresVerification ? (showsTouchID ? "用触控 ID 确认"+action.title:"确认"+action.title+"并验证身份"):"确认"+action.title,
+                              systemImage:relay.requiresVerification ? (showsTouchID ? "touchid":"lock.shield.fill"):action.symbol)
                             .font(.headline).frame(maxWidth:.infinity,minHeight:36)
                     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                         .tint(action == .unlock ? .red:Color.accentColor)
                         .accessibilityIdentifier("owner.confirm")
-                    Label("请在 \(left) 秒内确认",systemImage:"timer")
+                    Label("请在 \(left) 秒内确认"+(relay.requiresVerification ? "":" · 未开启身份验证"),systemImage:"timer")
                         .font(.caption).monospacedDigit().foregroundStyle(left<=10 ? Color.orange:.secondary)
                         .accessibilityIdentifier("owner.validity")
                 }

@@ -1,6 +1,8 @@
 # 极氪车主手记 · iPhone 安装与续签
 
-**[下载 1.5.0 Beta 4（构建 12）未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa)** · [版本与校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.4) · [连接图解](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/phone-connect-guide.png)
+**[下载 1.5.0 Beta 5（构建 13）未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.5/ZeekrOwnerJournal-1.5.0-beta.5-unsigned.ipa)** · [版本与校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.5) · [连接图解](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.5/phone-connect-guide.png)
+
+**新装和升级请留意**　未设置过的「车控前验证身份」默认关闭。拿到已解锁手机的人也能确认提交解锁等指令。要保留每次车控的机主验证，请在「座驾 → 全部车控 → App 内」开启[车控前验证身份](../README.md#app-内车控)。此设置不影响系统快捷指令的验证要求。若想继续使用上一版，可[下载 Beta 4](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.4)。
 
 安装后按[手机直连](../README.md#手机直连)完成短信验证和选车。只有一辆时也要点「确认并连接」。收到有效车况并保存成功前，账号验证完成不代表车辆已连上。
 
@@ -16,7 +18,7 @@
 
 **先看演示就够了。** 新装后可以查看模拟车况，不用登录极氪。1.5.0 可在手机上[直接登录副账号](../README.md#手机直连)。旧版或选择 Mac 模式时，需[在自己的 Mac 上运行同步助手](../Collector/README.md)并开启 iCloud 云盘。
 
-1.5.0 Beta 4 安装包为 `ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa`，共 61,264,082 字节。重新签名前的 SHA-256 为 `2107e57847979e2e4e9a5e0f73b01d04fe0e7e87396aa04a02be7e6f0bb845f1`。本版已做本地临时签名检查，尚未通过第三方签名工具实机安装验证。
+1.5.0 Beta 5 安装包为 `ZeekrOwnerJournal-1.5.0-beta.5-unsigned.ipa`，共 61,269,045 字节。重新签名前的 SHA-256 为 `b3a80f5ffb67f2105f64643ce644b0086373478981ed6e2050fe7443fcbc6692`。本版已做本地临时签名检查，尚未通过第三方签名工具实机安装验证。
 
 ## 开始前
 
@@ -26,20 +28,20 @@
 - **升级前别删旧版。** 沿用原账户、安装工具和应用标识。切换签名可能出现第二个图标或丢失原配对。「更多 → 备份与恢复」只覆盖部分数据，不含自动车况、配对信息、原生月报、导入行程和座驾照片。备份文件未加密，请保存在自己控制的地方。
 
 <details>
-<summary>核对 1.5.0 Beta 4 试用包的 SHA-256</summary>
+<summary>核对 1.5.0 Beta 5 试用包的 SHA-256</summary>
 
 在下载目录执行对应命令，结果应与上方校验值一致，大小写可忽略。只校验重新签名前的原包。
 
 Mac 终端
 
 ```sh
-shasum -a 256 ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa
+shasum -a 256 ZeekrOwnerJournal-1.5.0-beta.5-unsigned.ipa
 ```
 
 Windows PowerShell
 
 ```powershell
-Get-FileHash .\ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa -Algorithm SHA256
+Get-FileHash .\ZeekrOwnerJournal-1.5.0-beta.5-unsigned.ipa -Algorithm SHA256
 ```
 
 </details>
