@@ -389,6 +389,7 @@ struct GarageHero:View {
     let inspect:()->Void
     var selected:DuoPart?=nil
     var inspectPart:((DuoPart)->Void)?=nil
+    var connectedNote:String?=nil
     @EnvironmentObject private var weather:DuoWeather
     @AppStorage("garage.pose") private var position=0
     @AppStorage("garage.framing") private var framing=0
@@ -443,22 +444,24 @@ struct GarageHero:View {
                     Text("001 示意图").font(.caption2.weight(.medium))
                         .foregroundStyle(ink).frame(maxWidth:.infinity,alignment:.trailing)
                 }
-                HStack(spacing:8) {
-                    Button(action:appearance){
-                        Label("背景",systemImage:"photo.on.rectangle").font(.footnote.weight(.medium)).padding(.horizontal,12).frame(height:42).garageGlass()
-                    }.accessibilityIdentifier("garage.background")
-                    Spacer(minLength:0)
-                    if !custom {angles}
-                    Spacer(minLength:0)
+                HStack(spacing:0) {
+                    Button(action:appearance) {
+                        Image(systemName:"photo.on.rectangle").frame(width:44,height:44).contentShape(Rectangle())
+                    }.accessibilityLabel("更换背景").accessibilityIdentifier("garage.background")
+                    Divider().frame(height:15)
                     if custom {
-                        Button(action:inspect){Image(systemName:"car.side").frame(width:44,height:44).garageGlass()}
+                        Button(action:inspect){Image(systemName:"car.side").frame(width:44,height:44)}
+                            .accessibilityLabel("查看车况")
                     } else {
+                        angles
+                        Divider().frame(height:15)
                         Button {annotated=false;viewer=true} label:{
-                            Image(systemName:"arrow.up.left.and.arrow.down.right").font(.system(size:17,weight:.medium))
-                               .frame(width:44,height:44).garageGlass()
+                            Image(systemName:"arrow.up.left.and.arrow.down.right")
+                                .frame(width:44,height:44).contentShape(Rectangle())
                         }.accessibilityLabel("全屏赏车").accessibilityIdentifier("garage.viewer")
                     }
-                }.frame(height:46)
+                }.font(.system(size:16,weight:.medium)).padding(.horizontal,4).garageGlass()
+                    .frame(maxWidth:.infinity)
             }.padding(.horizontal,inset).padding(.top,7).padding(.bottom,11)
                 .frame(width:width,height:hero).buttonStyle(.plain)
         }.frame(width:width,height:hero,alignment:.topLeading)
@@ -478,62 +481,60 @@ struct GarageHero:View {
         let short=at.formatted(.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits))
         let today=Calendar.current.isDateInToday(at)
         let stamp=today ? short : at.formatted(.dateTime.month(.defaultDigits).day())+" "+short
-        if store.phoneLinked && store.phoneUnchanged && !store.stale {return "已查 · "+stamp+" 上报"}
+        if store.phoneLinked && store.phoneUnchanged && !store.stale {return stamp+" · 未变"}
         return stamp+(store.stale ? " · 旧数据":" · 上报")
     }
     private var header:some View {
-        HStack(spacing:8){
+        HStack(spacing:6){
             Button(action:appearance){
                 HStack(spacing:5){
                     Text("车主自制").font(.system(size:13,weight:.semibold)).fixedSize()
                     Text(store.vehicle.model).font(.system(size:16,weight:.semibold,design:.rounded))
                         .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.75)
                     Image(systemName:"chevron.down").font(.system(size:10,weight:.bold))
-                }.frame(minHeight:42).foregroundStyle(ink)
+                }.frame(minHeight:44).contentShape(Rectangle()).foregroundStyle(ink)
             }.accessibilityLabel("爱车封面，"+store.vehicle.model)
             Spacer(minLength:0)
             Button(action:sync) {
                 TimelineView(.periodic(from:.now,by:60)) { _ in
-                    Label(quickStamp,
-                          systemImage:store.isDemo ? "play.circle":(store.latest != nil && store.stale ? "clock.badge.exclamationmark":"clock"))
+                    Label(connectedNote ?? quickStamp,
+                          systemImage:connectedNote != nil ? "checkmark.circle.fill":store.isDemo ? "play.circle":(store.latest != nil && store.stale ? "clock.badge.exclamationmark":"clock"))
                     .font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.horizontal,10).frame(height:40).garageGlass()
+                    .padding(.horizontal,10).frame(height:38).garageGlass().frame(minHeight:44).contentShape(Rectangle())
                 }
             }.layoutPriority(1)
             .accessibilityHint("查看车辆上报时间和同步详情")
+            .accessibilityIdentifier(connectedNote == nil ? "garage.link":"direct.success")
             if !store.isDemo {
                 Button {
                     if store.connected && !store.phoneNeedsLogin {Task {await store.refreshOwner()}} else {sync()}
                 } label:{
-                    Image(systemName:store.connected && !store.phoneNeedsLogin ? "arrow.clockwise":"link").frame(width:40,height:40).garageGlass()
+                    Image(systemName:store.connected && !store.phoneNeedsLogin ? "arrow.clockwise":"link").frame(width:44,height:44).garageGlass()
                 }.disabled(store.syncing).accessibilityLabel(store.connected && !store.phoneNeedsLogin ? "刷新车况":"连接车辆")
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     private var summary:some View {
-        let car=store.latest,level=store.latest?.soc ?? 0
-        return HStack(alignment:.center,spacing:8){
+        let car=store.latest
+        return HStack(alignment:.center,spacing:10) {
             HStack(alignment:.firstTextBaseline,spacing:5) {
                 Text(car?.range.map{String(Int($0.rounded()))} ?? "—")
-                    .font(.system(size:min(66,width*0.15),weight:.medium,design:.rounded)).tracking(-2)
-                Text("km").font(.headline)
-                Text("表显").font(.caption)
-            }
-            Spacer(minLength:2)
-            VStack(alignment:.trailing,spacing:4){
-                HStack(alignment:.firstTextBaseline,spacing:5) {
-                    Text("电量").font(.caption.weight(.medium))
-                    Text(car?.batteryText ?? "—").font(.system(size:26,weight:.semibold,design:.rounded))
+                    .font(.system(size:min(59,width*0.14),weight:.medium,design:.rounded)).tracking(-1.5)
+                Text("km").font(.system(size:16,weight:.medium))
+                Text("表显").font(.system(size:12,weight:.medium))
+            }.accessibilityElement(children:.combine)
+            Spacer(minLength:0)
+            VStack(alignment:.trailing,spacing:6) {
+                Text(car?.batteryText ?? "—").font(.system(size:25,weight:.semibold,design:.rounded))
+                if let soc=car?.soc {
+                    ProgressView(value:min(1,max(0,soc/100)))
+                        .tint(soc<20 ? .orange:dark ? .mint:.teal).frame(width:72)
                 }
-                HStack(spacing:2){
-                    ForEach(0..<20,id:\.self){v in
-                        Capsule().fill(Double(v)*5 < level ? (level<20 ? Color.orange:dark ? Color.mint:Color(red:0,green:0.46,blue:0.33)) : ink.opacity(0.15))
-                            .frame(width:3,height:8)
-                    }
-                }
-            }
-        }.lineLimit(1).minimumScaleFactor(0.68).foregroundStyle(ink).monospacedDigit()
-            .shadow(color:dark ? .black.opacity(0.7):.white.opacity(0.86),radius:4)
+            }.accessibilityElement(children:.ignore).accessibilityLabel("剩余电量")
+                .accessibilityValue(car?.batteryText ?? "未提供")
+        }.lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(ink).monospacedDigit()
+            .shadow(color:dark ? .black.opacity(0.65):.white.opacity(0.82),radius:4)
     }
     private func read(_ part:DuoPart) {
         if let inspectPart {inspectPart(part)}
@@ -543,20 +544,29 @@ struct GarageHero:View {
     private func move(_ by:Int) {withAnimation(animation){position=(angle+by+3)%3}}
     private var angles:some View {
         HStack(spacing:0) {
-            Button{move(-1)}label:{Image(systemName:"chevron.left").frame(width:39,height:42)}
+            Button{move(-1)}label:{Image(systemName:"chevron.left").frame(width:44,height:44).contentShape(Rectangle())}
                 .accessibilityLabel("上一视角").accessibilityIdentifier("garage.prev")
-            Button{read(.tyres)}label:{
-                VStack(spacing:3){
-                    Text(activePart == .tyres ? "收起胎压":["前侧","正侧","后侧"][angle]).font(.caption.weight(.medium))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    HStack(spacing:4){
-                        ForEach(0..<3,id:\.self){i in Capsule().fill(i==angle ? Color.accentColor:Color.secondary.opacity(0.34)).frame(width:i==angle ? 12:5,height:4)}
+            Menu {
+                ForEach(0..<3,id:\.self) { i in
+                    Button {move(i-angle)} label:{
+                        if i==angle {Label(["前侧","正侧","后侧"][i],systemImage:"checkmark")}
+                        else {Text(["前侧","正侧","后侧"][i])}
                     }
-                }.frame(width:54,height:42)
-            }.accessibilityLabel(activePart == .tyres ? "收起胎压":"查看四轮胎压").accessibilityIdentifier("garage.labels")
-            Button{move(1)}label:{Image(systemName:"chevron.right").frame(width:39,height:42)}
+                }
+                Divider()
+                Button {read(.tyres)} label:{Label(activePart == .tyres ? "收起胎压":"查看四轮胎压",systemImage:"tirepressure")}
+            } label:{
+                HStack(spacing:4) {
+                    ForEach(0..<3,id:\.self){i in
+                        Capsule().fill(i==angle ? Color.primary:Color.secondary.opacity(0.50))
+                            .frame(width:i==angle ? 14:5,height:5)
+                    }
+                }.frame(width:46,height:44).contentShape(Rectangle())
+            }.menuIndicator(.hidden).accessibilityLabel("车辆视角与胎压")
+                .accessibilityValue(["前侧","正侧","后侧"][angle]).accessibilityIdentifier("garage.labels")
+            Button{move(1)}label:{Image(systemName:"chevron.right").frame(width:44,height:44).contentShape(Rectangle())}
                 .accessibilityLabel("下一视角").accessibilityIdentifier("garage.next")
-        }.font(.footnote.weight(.semibold)).garageGlass()
+        }.font(.system(size:14,weight:.semibold))
     }
 }
 

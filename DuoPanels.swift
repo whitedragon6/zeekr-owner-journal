@@ -19,6 +19,11 @@ struct DuoPartPanel:View {
     let part:DuoPart
     let signals:DuoSignals
     let close:()->Void
+    var tyresOnCar=false
+    private var annotated:Bool {
+        part == .tyres && tyresOnCar && signals.tyres.count==4 &&
+        signals.tyres.allSatisfy{$0.map{(100...500).contains($0)}==true}
+    }
     private var nowText:String {
         signals.statusAt?.formatted(.dateTime.month().day().hour().minute()) ?? "暂无上报时间"
     }
@@ -49,26 +54,34 @@ struct DuoPartPanel:View {
             HStack {
                 Label(part.rawValue,systemImage:part.symbol).font(.headline)
                 Spacer()
+                if annotated {
+                    VStack(alignment:.trailing,spacing:2) {
+                        if let note=signals.note {Text(note)}
+                        if signals.statusAt != nil {Text(nowText)}
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
                 Button(action:close){Image(systemName:"xmark.circle.fill").font(.title2)
                     .foregroundStyle(.secondary).frame(width:44,height:44)}
                     .accessibilityLabel("收起部位详情").accessibilityIdentifier("duo.closePart")
             }
-            if pairs.count==4 {
-                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],alignment:.leading,spacing:14){
+            if !annotated {
+                if pairs.count==4 {
+                    LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],alignment:.leading,spacing:14){
+                        ForEach(pairs,id:\.0){entry in
+                            VStack(alignment:.leading,spacing:5){
+                                Text(entry.0).font(.footnote).foregroundStyle(.secondary)
+                                Text(entry.1).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                            }.accessibilityElement(children:.combine)
+                        }
+                    }
+                } else {
                     ForEach(pairs,id:\.0){entry in
-                        VStack(alignment:.leading,spacing:5){
-                            Text(entry.0).font(.footnote).foregroundStyle(.secondary)
-                            Text(entry.1).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-                        }.accessibilityElement(children:.combine)
+                        LabeledContent(entry.0,value:entry.1).font(.body.weight(.medium))
                     }
                 }
-            } else {
-                ForEach(pairs,id:\.0){entry in
-                    LabeledContent(entry.0,value:entry.1).font(.body.weight(.medium))
-                }
+                if let note=signals.note {Text(note).font(.footnote).foregroundStyle(.secondary)}
+                if signals.statusAt != nil || signals.note == nil {Text(nowText).font(.caption).foregroundStyle(.secondary)}
             }
-            if let note=signals.note {Text(note).font(.footnote).foregroundStyle(.secondary)}
-            Text(nowText).font(.caption).foregroundStyle(.secondary)
         }.duoCard()
     }
 }
@@ -77,6 +90,7 @@ struct LiveChargeTime: View {
     let signals: DuoSignals
     let capacity:Double
     let segment: ChargingObservation.Segment?
+    var compact=false
 
     private func duration(_ minutes: Int) -> String {
         if minutes < 1 { return "不足 1 分钟" }
@@ -99,7 +113,7 @@ struct LiveChargeTime: View {
                             HStack {
                                 Text("预计还需 " + duration(minutes)).font(.headline)
                                 Spacer(minLength: 6)
-                                Text(time(end) + " 结束").font(.subheadline.weight(.medium))
+                                Text("· "+time(end)+" 结束").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                             }.fixedSize(horizontal: true, vertical: false)
                             VStack(alignment: .leading) {
                                 Text("预计还需 " + duration(minutes)).font(.headline)
@@ -113,15 +127,17 @@ struct LiveChargeTime: View {
                     case .missing:
                         Text("剩余时间待更新").foregroundStyle(.secondary)
                     }
-                    if let segment, segment.end == stamp {
-                        let observed = duration(Int(segment.seconds / 60))
-                        Text("已观测 " + observed + " · 净增约 " + segment.nominalKWh(capacity).formatted(.number.precision(.fractionLength(0...1))) + " kWh")
-                            .accessibilityIdentifier("charging.observed")
-                    } else {
-                        Text("等待下一次连续上报").foregroundStyle(.secondary)
+                    if !compact {
+                        if let segment, segment.end == stamp {
+                            let observed = duration(Int(segment.seconds / 60))
+                            Text("已观测 " + observed + " · 净增约 " + segment.nominalKWh(capacity).formatted(.number.precision(.fractionLength(0...1))) + " kWh")
+                                .accessibilityIdentifier("charging.observed")
+                        } else {
+                            Text("等待下一次连续上报").foregroundStyle(.secondary)
+                        }
+                        Text(time(stamp) + " 上报" + (signals.remainingMinutes.map { " · 当时剩余 " + duration($0) } ?? ""))
+                            .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("charging.report")
                     }
-                    Text(time(stamp) + " 上报" + (signals.remainingMinutes.map { " · 当时剩余 " + duration($0) } ?? ""))
-                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("charging.report")
                 }.font(.subheadline).monospacedDigit()
             }
         }
@@ -133,6 +149,7 @@ struct DuoChargeCard: View {
     let capacity:Double
     let frames: [TelemetryFrame]
     let battery: String
+    var close:(()->Void)?=nil
     @Environment(\.colorScheme) private var scheme
     private var accent: Color { scheme == .dark ? Color(red:0.38,green:0.94,blue:0.83) : Color(red:0.0,green:0.35,blue:0.33) }
     var body: some View {
@@ -144,7 +161,12 @@ struct DuoChargeCard: View {
                 Label(signals.isCharging ? (older ? "上报时充电中" : mode + "充电中") : "已接充电枪", systemImage: "bolt.fill")
                     .foregroundStyle(accent).font(.headline)
                 Spacer()
-                Text(battery).font(.title2.bold())
+                if let close {
+                    Button(action:close){Image(systemName:"xmark.circle.fill").font(.title2)
+                        .frame(width:44,height:44).contentShape(Rectangle())}
+                        .foregroundStyle(.secondary).accessibilityLabel("收起充电详情")
+                        .accessibilityIdentifier("duo.closePart")
+                } else {Text(battery).font(.title2.bold())}
             }
             if signals.isCharging {
                 LiveChargeTime(signals:signals,capacity:capacity,segment:segment)
@@ -170,38 +192,19 @@ struct DuoChargeCard: View {
             } else {
                 Text("等待明确的充电上报").font(.subheadline).foregroundStyle(.secondary)
             }
-        }.duoCard(.teal).accessibilityIdentifier("duo.charge")
+        }.duoCard(.teal).accessibilityElement(children:.contain).accessibilityIdentifier("duo.charge")
     }
 }
 
-struct DuoRangeCard:View {
-    @ObservedObject var store:DriveStore
+struct ArrivalReserve:View {
     @Binding var reserve:Double
-    let explain:()->Void
     var body:some View {
-        VStack(alignment:.leading,spacing:9) {
-            Button(action:explain) {
-                HStack {
-                    Label("预留后可行驶",systemImage:"bolt.fill").font(.headline)
-                    Spacer()
-                    Image(systemName:"info.circle").foregroundStyle(.secondary)
-                }
-            }.buttonStyle(.plain)
-            HStack(alignment:.firstTextBaseline,spacing:6) {
-                Text(store.estimate(reserve:reserve).map(String.init) ?? "—")
-                    .font(.system(size:46,weight:.medium,design:.rounded)).monospacedDigit()
-                    .contentTransition(.numericText())
-                Text("km").font(.title3)
-            }.lineLimit(1).minimumScaleFactor(0.65)
-            Text(store.basis).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            HStack(spacing:10){
-                Text("到达预留").font(.footnote).fixedSize()
-                Slider(value:$reserve,in:0...100,step:1).tint(.teal)
-                    .accessibilityLabel("到达预留").accessibilityValue("\(reserve.formatted(.number.precision(.fractionLength(0...2))))%")
-                    .accessibilityIdentifier("duo.reserve")
-                Text("\(reserve.formatted(.number.precision(.fractionLength(0...2))))%").monospacedDigit().font(.subheadline.bold()).frame(minWidth:45,alignment:.trailing)
-            }
-        }.duoCard()
+        VStack(spacing:6) {
+            LabeledContent("到达预留",value:reserve.formatted(.number.precision(.fractionLength(0...2)))+"%")
+            Slider(value:$reserve,in:0...100,step:1).tint(.teal)
+                .accessibilityLabel("到达预留").accessibilityValue(reserve.formatted(.number.precision(.fractionLength(0...2)))+"%")
+                .accessibilityIdentifier("duo.reserve")
+        }
     }
 }
 

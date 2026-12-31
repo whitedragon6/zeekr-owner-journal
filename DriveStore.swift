@@ -106,11 +106,12 @@ struct VehicleSpec: Equatable {
     var phoneSMSAllowedAt:Date {PhoneFeed.smsAllowedAt}
     let phoneAvailable=PhoneFeed.available
     var phoneHistory:Bool {record.synced?.vehicle.hasPrefix("phone-")==true}
-    private var phoneLabel:String? {
-        if phoneHistory {return record.synced?.vehicle}
+    private var priorPhone:SyncedVehicle? {
+        if phoneHistory {return record.synced}
         guard let other=record.other, other.synced.vehicle.hasPrefix("phone-") else {return nil}
-        return other.synced.vehicle
+        return other.synced
     }
+    private var phoneLabel:String? {priorPhone?.vehicle}
     private let phoneFeed=PhoneFeed.shared
 
     var syncHint:String {
@@ -210,39 +211,29 @@ struct VehicleSpec: Equatable {
         }
     }
 
-    func sendPhoneSMS(_ number:String) async -> Bool {
-        guard !syncing,!hasPair,phoneAvailable else {return false}
+    func sendPhoneSMS(_ number:String) async throws -> Date {
+        guard !syncing,!hasPair,phoneAvailable else {throw PhoneIssue.busy}
         syncing=true;syncError=nil;phoneChoices=[]
         defer {syncing=false}
-        do {
-            guard try await !feed.isPaired() else {throw OwnerFeed.Issue.paired}
-            try await phoneFeed.sms(number)
-            return true
-        } catch {if !Task.isCancelled {syncFailure(error)};return false}
+        guard try await !feed.isPaired() else {throw OwnerFeed.Issue.paired}
+        return try await phoneFeed.sms(number)
     }
 
-    func loginPhone(_ code:String,spec:VehicleSpec) async -> Bool {
-        guard !syncing,!hasPair else {return false}
+    func loginPhone(_ code:String) async throws {
+        guard !syncing,!hasPair else {throw PhoneIssue.busy}
         syncing=true;syncError=nil
         defer {syncing=false}
-        do {
-            phoneChoices=try await phoneFeed.login(code)
-            if phoneChoices.count==1 {return try await finishPhone(0,spec:spec)}
-        } catch {if !Task.isCancelled {syncFailure(error)}}
-        return false
+        let options=try await phoneFeed.login(code)
+        try Task.checkCancellation()
+        phoneChoices=options
     }
 
-    func selectPhoneVehicle(_ index:Int,spec:VehicleSpec) async -> Bool {
-        guard !syncing,!hasPair else {return false}
+    func selectPhoneVehicle(_ index:Int,spec:VehicleSpec) async throws {
+        guard !syncing,!hasPair,phoneChoices.indices.contains(index) else {throw PhoneIssue.busy}
         syncing=true;syncError=nil
         defer {syncing=false}
-        do {return try await finishPhone(index,spec:spec)}
-        catch {if !Task.isCancelled {syncFailure(error)};return false}
-    }
-
-    private func finishPhone(_ index:Int,spec:VehicleSpec) async throws -> Bool {
         if !isDemo {try prepareJournal()}
-        let state=try await phoneFeed.select(index,expected:phoneLabel)
+        let state=try await phoneFeed.select(index,expected:priorPhone)
         do {
             try Task.checkCancellation()
             try await attach(state.batch(since:nil),spec:spec)
@@ -254,7 +245,6 @@ struct VehicleSpec: Equatable {
         phoneChoices=[];phoneLinked=true;phoneNeedsLogin=false
         phoneChecked=latest?.checked;phoneDurationMS=state.lastDurationMS;phoneRetryAt=nil;phoneUnchanged=false;retryOnReconnect=false
         PhoneRefresh.schedule()
-        return true
     }
 
     func cancelPhoneLogin() {

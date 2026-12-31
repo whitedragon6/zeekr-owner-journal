@@ -1,12 +1,12 @@
-# 极氪车主手记 · 1.5.0 Beta 3
+# 极氪车主手记 · 1.5.0 Beta 4
 
-构建 11 将焕新 001 示意车的充电口修正到左后侧。切换前侧、正侧、后侧视角或尾门状态改变时，充电标记和点按位置跟着车身移动。自选照片保持原样，其他车型和早期年款请以实车为准。
+构建 12 将账号验证与车辆连接分开。即使只找到一辆车，也要在核对车架号末六位后点 **确认并连接**。首次读数失败时，按页面提示重试或重新登录。
 
 车主自制的非官方 iPhone 用车助手。用自己的分享副账号连接车辆，直接在手机上查看车况与哨兵状态、估算短途用电、对比附近充电站。支持直板 iPhone 和 iPhone Duo，也保留原有的 Mac 与 iCloud 同步方式。
 
-[下载未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/ZeekrOwnerJournal-1.5.0-beta.3-unsigned.ipa) · [安装与续签](docs/ipa.md) · [下载源码](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/ZeekrOwnerJournal-1.5.0-beta.3-source.zip) · [校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/SHA256SUMS.txt) · [版本记录](https://github.com/whitedragon6/zeekr-owner-journal/releases)
+[下载 Beta 4 未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa) · [安装与续签](docs/ipa.md) · [手机直连图解](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/phone-connect-guide.png) · [源码 ZIP](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/ZeekrOwnerJournal-1.5.0-beta.4-source.zip) · [SHA-256 校验](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/SHA256SUMS.txt) · [版本记录](https://github.com/whitedragon6/zeekr-owner-journal/releases)
 
-> **试用前请看**　此版支持 App 内哨兵开关，操作可能真实影响车辆。使用了未经极氪官方授权或认证的社区接口，账号可能掉线、受限，功能也可能随接口变化失效。只想看界面可留在演示模式。可保留 [1.5.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.2)、[1.5.0 Beta 1](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)、[1.4.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.4.0-beta.2) 或 [1.2.0 稳定版](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.2.0)。
+> **试用前请看**　此版支持 App 内哨兵开关，操作可能真实影响车辆。使用了未经极氪官方授权或认证的社区接口，账号可能掉线、受限，功能也可能随接口变化失效。只想看界面可留在演示模式。可保留 [1.5.0 Beta 3](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.3)、[1.5.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.2)、[1.5.0 Beta 1](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)、[1.4.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.4.0-beta.2) 或 [1.2.0 稳定版](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.2.0)。
 
 <p align="center">
   <img src="docs/owner-home.png" width="35%" alt="Duo 合屏的座驾页与常用车控">
@@ -41,6 +41,9 @@
 </details>
 
 ## Duo 座驾
+
+- 首页的风扇和划线风扇分别用于开、关空调，闭锁和开锁图标用于选择车锁动作。高亮跟随车辆上报。点击后会进入核对流程，回执和车端状态分开显示。
+- 点可用续航调整到达预留，点本月里程查看能耗。充电时点开摘要可看详细上报，未锁车等提醒优先显示。
 
 - 展开横屏时，历史、行程、账本等内容可在左侧翻看。车辆和常用车控保留在右侧。竖向半折为桌面姿态时，上方显示车景，下方操作。合上后使用紧凑布局。
 - 轻点轮毂、车窗、把手、车尾、充电口或座舱查看对应的上报。点同一部位可收起。触摸车身只查看状态或切换角度，车控由「常用车控」或「全部车控」发起。自定义照片不叠加车模触点。
@@ -83,14 +86,39 @@
 
 **重装后提示「直连已暂停」**　打开「更多 → 自动同步」，解锁后先选「重新读取本机会话」。若仍不匹配，核对提示后选「清除旧会话并重新登录」。只有再次确认才会移除本机旧授权，已保存的历史会保留。重新安装 App 前请先备份，已经随系统卸载删除的资料无法靠清除会话恢复。
 
-**刷新与记录**　首页「已查」表示最近一次查询成功，旁边的时间仍是车端上报时间。相同上报不会重复写入历史。若同一上报暂时少了续航、里程、胎压或舱温，本机会保留此前读到的值。下一次新上报缺失的字段不沿用旧值。验证短信只在你确认后申请，60 秒冷却不会因关闭界面而重置。
+**刷新与记录**　首页「未变」表示查询成功但上报未变，时间仍是车端上报时间。相同上报不会重复写入历史。若同一上报暂时少了续航、里程、胎压或舱温，本机会保留此前读到的值。下一次新上报缺失的字段不沿用旧值。验证短信只在你确认后申请，60 秒冷却不会因关闭界面而重置。
 
 
 1. 在首页点「演示 · 连接车辆」或「更多 → 自动同步」。选择「手机直连」，核对车型和标称电池容量。已绑定 Mac 的用户请先读[切换说明](#切换采集方式)。
-2. 输入已获授权的分享副账号手机号（可含 +86、空格或短横线），核对尾号后确认申请一次短信。在 App 内输入验证码。验证码不会写入钥匙串，也不会自动重新申请。名下有多辆车时，按车架号末六位核对后选择。
-3. 等第一份车况通过验证后再退出演示。点「车况」，对照「车辆上报」与「手机上次查询成功」。后者更新、前者不变，说明云端仍是同一份上报。刷新不会唤醒车辆。
-4. 进入前台即检查。停留时通常约 30 秒检查一次，有行驶或充电信号时约 25 秒。确认当前上报为静止 P 挡、未连接充电枪、相邻两次电量与总里程均未变时，放慢到约 60 秒，长时间没有新上报时约 90 秒。前台、快捷指令和后台同时读取时共用一次请求。失败后可在「车况」查看重试倒计时。断网后检测到连接恢复会再次检查，限频后至少等待 15 分钟，服务端要求更长时间时以服务端为准。认证失效后须重新登录。
-5. [iOS 自行安排后台执行时机](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate)。后台请求最早设在 15 分钟后，实际可能更晚或缺席。也可在系统「快捷指令 → 自动化」选常用时间，搜索本 App 的「手机刷新车况」，先手动运行确认。只读取最近上报，无法补回无采集期间的逐段行程。
+2. 填写已接受车辆分享的副账号手机号，可含 +86、空格或短横线。点「获取短信验证码」，核对号码尾号后确认。输入验证码，点 **验证并获取车辆**。验证码不写入钥匙串，应用不会自动重发短信。
+3. 看到「账号已验证 · 车辆待连接」后，请与极氪 App 核对车架号末六位。单车已预选，多车先勾选目标车辆。两种情况都要点 **确认并连接**。仅点车架号不能完成绑定。请在申请短信后 5 分钟内完成。首次车况校验、保存成功后返回座驾页并显示「已连接」。如果上报较早，可在「车况」核对车辆上报时间和手机查询时间。
+
+<details>
+<summary>查看三步连接图解（模拟车辆）</summary>
+
+<p align="center"><img src="docs/phone-connect-guide.png" width="380" alt="填写车辆配置、验证分享副账号、核对车架号末六位后点确认并连接"></p>
+
+</details>
+
+**已经看到车架号，但还没连上？**
+
+| 看到的情况 | 处理方法 |
+| --- | --- |
+| 只有一个尾号 | 核对无误后点「确认并连接」。有多辆时先点对应行，看到勾选后再确认。 |
+| 连接超时、上报时间或电量无效 | 保持在页面，检查网络和手机时间。看一下副账号的极氪 App 是否能看到电量。倒计时结束、车况更新后点「重新读取车况」。验证未过期时无需重新收短信。 |
+| 服务限频 | 按页面显示的时间等待。若等待时间超过本次验证期限，允许重试后重新登录。反复点击或重新申请短信不会缩短等待。 |
+| 车辆与原记录或所选车辆不同 | 暂停操作，核对分享的车辆，选择原车。不会把不同车辆的记录混在一起。 |
+| 登录失效或验证过期 | 返回手机号页面，用原副账号重新申请一次短信。 |
+| 钥匙串或本机保存失败 | 解锁手机，检查可用空间和签名是否仍与原来的安装一致。不要为排错直接卸载旧版。 |
+
+如需反馈，请只提供版本、停在哪一步和报错文字。请勿发送手机号、验证码、车架号、位置、配对码或完整截图。
+
+**旧版说明**　Beta 3 在单车登录后已自动尝试读取。若仍显示尾号，先查看下方报错。多辆车时需点对应的车架号行。
+
+### 连接后的刷新
+
+1. 进入前台即检查。停留时通常约 30 秒检查一次，有行驶或充电信号时约 25 秒。确认当前上报为静止 P 挡、未连接充电枪、相邻两次电量与总里程均未变时，放慢到约 60 秒，长时间没有新上报时约 90 秒。前台、快捷指令和后台同时读取时共用一次请求。失败后可在「车况」查看重试倒计时。断网后检测到连接恢复会再次检查，限频后至少等待 15 分钟，服务端要求更长时间时以服务端为准。认证失效后须重新登录。
+2. [iOS 自行安排后台执行时机](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate)。后台请求最早设在 15 分钟后，实际可能更晚或缺席。也可在系统「快捷指令 → 自动化」选常用时间，搜索本 App 的「手机刷新车况」，先手动运行确认。只读取最近上报，无法补回无采集期间的逐段行程。
 
 ### 怎么看最近有没有同步
 
@@ -162,7 +190,7 @@ Mac 每分钟检查是否到点，通常约 5 分钟采集一次，近期有里�
 
 以上画面使用模拟车辆和虚构的车架号尾号。模拟器不会发送操作。
 
-- **看状态**　手机直连后，在「座驾 → 常用车控」下方看哨兵开关和上报时间。「全部车控 → App 内」有同一组按钮和刷新入口，「车况中心」也能看状态。展开横屏时可在座驾信息栏查看。开关状态无法证明摄像头正在录像或事件已保存。
+- **看状态**　手机直连后，在座驾的车控区看哨兵开关。点「全部车控」查看上报时间。「全部车控 → App 内」有同一组按钮和刷新入口，「车况中心」也能看状态。展开横屏时可在座驾信息栏查看。开关状态无法证明摄像头正在录像或事件已保存。
 - **开或关**　停妥后点所需动作，核对车型、车架号末六位、上报时间和当前状态。确认后用系统机主验证。开启可能增加驻车用电，关闭将停止哨兵监控。仅操作本人获授权车辆。
 - **看结果**　选中项跟随车辆上报。受理和服务回执不改变选中项。提交后先显示「待新上报」，收到时间晚于请求的有效上报后再核对。若结果不明或与请求不符，请到车旁或极氪 App 确认，避免重复操作。
 - **为什么不能切换**　车辆已处于目标状态、缺少明确开关信号、同一时刻的数据相互冲突、车况过期或未确认 P 挡零车速时，直控不提交。超过 15 分钟只参考上次状态。点刷新仅查询云端，不唤醒车辆。旧 Mac 快照未提供此字段，App 内直控需手机直连。可主动选「系统快捷指令」使用原关联，直控失败不会自动切换。
@@ -211,7 +239,7 @@ Mac 每分钟检查是否到点，通常约 5 分钟采集一次，近期有里�
 - 演示温区取自 [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) 的上海市中心 ERA5 日均温，含经整理的 Copernicus Climate Change Service（C3S）再分析数据，按北京时间匹配并分档。天气数据按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 署名，提供方未为本应用背书。
 - 手机登录、读取、App 内车控与 Mac 采集基于社区项目 [zeekr-ha-integration 的固定版本](https://github.com/DmytroVA/zeekr-ha-integration/tree/2f24d0acca96f6ed942f6542d291e03115316ac3/custom_components/zeekr_cloud/api)，保留[上游 MIT 许可](Collector/LICENSE.zeekr-ha-integration.txt)。
 
-**验证范围**　构建 11 已通过无签名 iOS 设备目标编译、合成数据回归、临时试签和 5,184 组充电口布局检查。直控仅用离线模拟、界面与拦截测试，未发送实车指令。真实副账号权限、车辆执行与回执、各车型兼容性、跨日后台调度、设备签名和跨设备 iCloud 仍需实测。嵌入运行库使用 [BeeWare Python 3.14](https://github.com/beeware/Python-Apple-support/releases/tag/3.14-b16) 和 BeeWare 提供的 iOS 依赖。cryptography 安装包标注为 47.0.0，运行时报告 47.0.0.dev1。程序包内附依赖许可。
+**验证范围**　构建 12 已通过无签名 iOS 设备目标编译、合成数据回归和临时试签。连接页面用模拟响应验证，未使用车友账号或实车。直控仅用离线模拟、界面与拦截测试，未发送实车指令。真实副账号权限、车辆执行与回执、各车型兼容性、跨日后台调度、设备签名和跨设备 iCloud 仍需实测。嵌入运行库使用 [BeeWare Python 3.14](https://github.com/beeware/Python-Apple-support/releases/tag/3.14-b16) 和 BeeWare 提供的 iOS 依赖。cryptography 安装包标注为 47.0.0，运行时报告 47.0.0.dev1。程序包内附依赖许可。
 
 ## 本地回归测试
 

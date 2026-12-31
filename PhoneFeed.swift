@@ -4,6 +4,7 @@ import Security
 
 enum PhoneIssue:String, LocalizedError, Codable {
     case auth, temporary, limited, invalid, empty, network, rejected, runtime, storage, busy, sms, different, delayed
+    case expired, timestamp, battery, history, save, identity
     var errorDescription:String? {
         switch self {
         case .auth: return "直连登录已失效。已暂停自动请求，请用原副账号重新登录。"
@@ -19,6 +20,12 @@ enum PhoneIssue:String, LocalizedError, Codable {
         case .different: return "与原直连车辆不一致，未替换记录。请核对副账号和车辆。"
         case .delayed: return "车辆上报时间或里程倒退，已保留上次记录。"
         case .temporary: return "暂时没有取得有效车况，请稍后再试。"
+        case .expired: return "本次验证已过期，请重新获取验证码。"
+        case .timestamp: return "未取得有效上报时间。请核对手机时间，等极氪 App 显示新上报后再试。"
+        case .battery: return "没有读到有效电量。请用分享副账号在极氪 App 查看电量，等车辆更新后再试。"
+        case .identity: return "车况对应的车辆与所选车辆不符，未保存。请核对选车或重新登录。"
+        case .history: return "新车况与本机记录冲突，已保留原记录。请核对车辆，等下次上报后重试。"
+        case .save: return "未能保存本机记录。请解锁手机并检查可用空间后重试。"
         }
     }
 }
@@ -26,7 +33,7 @@ enum PhoneIssue:String, LocalizedError, Codable {
 struct PhoneSample: Codable, Sendable {
     let at, checked: Int64
     let battery_pct:Double
-    let range_km, odometer_km: Double?
+    var range_km, odometer_km: Double?
     let tyres_kpa:[Double]?
     let cabin_c:Double?
     var signals:[String:Double]? = nil
@@ -45,6 +52,18 @@ struct PhoneSample: Codable, Sendable {
         CarReading(at: Date(timeIntervalSince1970:Double(at)/1000),
                    checked:Date(timeIntervalSince1970:Double(checked)/1000),
                    soc:battery_pct,range:range_km,odometer:odometer_km)
+    }
+
+    // A relink can repeat the last report without its optional display values.
+    // Keep only matching display fields. Never carry over a control signal.
+    mutating func reconcileDisplay(with previous:CarReading?) throws {
+        guard let previous,point.at==previous.at else {return}
+        guard battery_pct==previous.soc,
+              range_km==nil || previous.range==nil || range_km==previous.range,
+              odometer_km==nil || previous.odometer==nil || odometer_km==previous.odometer
+        else {throw PhoneIssue.history}
+        range_km=range_km ?? previous.range
+        odometer_km=odometer_km ?? previous.odometer
     }
 
     func validate(now:Date) throws {
@@ -258,6 +277,7 @@ struct PhoneReply:Decodable, Sendable {
     var vins:[String]?
     var reading:PhoneSample?
     var retryAfter:Int?
+    var reason:String?
     var ticket:String?
     var marker:PhoneMarker?
     func check() throws {
@@ -304,6 +324,9 @@ actor PhoneFeed {
     private var newBinding:UUID?
     private static let smsStamp="phone.lastSMS"
     private static let limitedStamp="phone.pause"
+    nonisolated static var serviceAllowedAt:Date {
+        Date(timeIntervalSince1970:UserDefaults.standard.double(forKey:limitedStamp))
+    }
     nonisolated static var smsAllowedAt:Date {
         let defaults=UserDefaults.standard
         return Date(timeIntervalSince1970:max(defaults.double(forKey:Self.smsStamp)+60,defaults.double(forKey:Self.limitedStamp)))
@@ -327,7 +350,7 @@ actor PhoneFeed {
         }
         return result
     }
-    func sms(_ number:String) async throws {
+    func sms(_ number:String) async throws -> Date {
         guard number.range(of:#"^1[0-9]{10}$"#,options:.regularExpression) != nil else {throw PhoneIssue.invalid}
         try ensureAvailable()
         let now=Date().timeIntervalSince1970
@@ -346,37 +369,47 @@ actor PhoneFeed {
             do {try await Task.sleep(for:.seconds(300))} catch {return}
             if loginID==id {cancelLogin()}
         }
+        return loginExpiry
     }
     func login(_ code:String) async throws -> [String] {
         try ensureAvailable()
-        guard let pending,loginExpiry>Date(),code.range(of:#"^[0-9]{4,8}$"#,options:.regularExpression) != nil
+        guard let pending,loginExpiry>Date() else {throw PhoneIssue.expired}
+        guard code.range(of:#"^[0-9]{4,8}$"#,options:.regularExpression) != nil
         else {throw PhoneIssue.invalid}
         working=true;defer{working=false}
         let id=loginID
         let result=try await request(["op":"login","pending":pending,"code":code])
         try Task.checkCancellation()
         try result.check()
-        guard id==loginID,let tokens=result.session,let vins=result.vins,!vins.isEmpty else {throw PhoneIssue.empty}
+        guard id==loginID,loginExpiry>Date() else {throw PhoneIssue.expired}
+        guard let tokens=result.session,let vins=result.vins,!vins.isEmpty else {throw PhoneIssue.empty}
         self.pending=nil
         choice=(tokens,vins)
         return vins.map {String($0.suffix(6))}
     }
-    func select(_ index:Int,expected:String?) async throws -> PhoneState {
+    func select(_ index:Int,expected:SyncedVehicle?) async throws -> PhoneState {
         try ensureAvailable()
-        guard let (tokens,vins)=choice,loginExpiry>Date(),vins.indices.contains(index) else {throw PhoneIssue.invalid}
+        guard let (tokens,vins)=choice,loginExpiry>Date() else {throw PhoneIssue.expired}
+        guard vins.indices.contains(index) else {throw PhoneIssue.invalid}
         let old=try PhoneVault.load()
         var next=PhoneState(vin:vins[index],session:tokens)
-        guard (expected==nil || expected==next.label),old==nil || old?.vin==next.vin else {throw PhoneIssue.different}
+        guard (expected==nil || expected?.vehicle==next.label),old==nil || old?.vin==next.vin else {throw PhoneIssue.different}
         let id=loginID
         working=true;defer {working=false}
         let started=ProcessInfo.processInfo.systemUptime
         let reply=try await request(["op":"read","session":tokens,"vin":next.vin])
         next.lastDurationMS=Int(max(0,ProcessInfo.processInfo.systemUptime-started)*1000)
         try Task.checkCancellation()
-        guard id==loginID else {throw CancellationError()}
+        guard id==loginID,loginExpiry>Date() else {throw PhoneIssue.expired}
         if let session=reply.session {choice=(session,vins);next.session=session}
-        try reply.check()
-        guard let sample=reply.reading else {throw PhoneIssue.temporary}
+        switch (reply.status,reply.reason) {
+        case ("temporary","battery"):throw PhoneIssue.battery
+        case ("temporary","timestamp"):throw PhoneIssue.timestamp
+        case ("auth","identity"):throw PhoneIssue.identity
+        default:try reply.check()
+        }
+        guard var sample=reply.reading else {throw PhoneIssue.temporary}
+        if old==nil {try sample.reconcileDisplay(with:expected?.readings.last)}
         next.queue=old?.queue ?? []
         next.mileageFloor=old?.mileageFloor
         next.droppedThrough=old?.droppedThrough

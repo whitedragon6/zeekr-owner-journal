@@ -22,7 +22,7 @@ enum OwnerAction:String,CaseIterable,Identifiable,Sendable {
     var symbol:String {
         switch self {
         case .airOn: "fan.fill"
-        case .airOff: "power"
+        case .airOff: "fan.slash.fill"
         case .lock: "lock.fill"
         case .unlock: "lock.open.fill"
         case .horn: "speaker.wave.2.fill"

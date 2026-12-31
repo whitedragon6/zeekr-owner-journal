@@ -90,7 +90,7 @@ struct RoutePane: View {
     }
 
     @ViewBuilder private var journeyBreakdown:some View {
-        if let rate, rate>0 {
+        if plan.distance>0,let rate, rate>0 {
             VStack(alignment:.leading,spacing:16) {
                 Label("里程预算", systemImage:"road.lanes").font(.headline)
                 if let soc {
@@ -98,7 +98,7 @@ struct RoutePane: View {
                     let margin=budget-plan.distance
                     VStack(spacing:10) {
                         LabeledContent("预留后可用", value:"\(Int(floor(budget))) km")
-                        LabeledContent("计划行驶",value:plan.distance>0 ? number(plan.distance)+" km" : "待设置")
+                        LabeledContent("计划行驶",value:number(plan.distance)+" km")
                         Divider()
                         LabeledContent(margin>=0 ? "剩余里程" : "里程缺口",value:"\(Int(abs(floor(margin)))) km")
                             .font(.headline).foregroundStyle(margin>=0 ? colors.mint:colors.amber)
@@ -178,10 +178,10 @@ struct RoutePane: View {
                            showLevel: p.charge != nil, showTarget: idle || p.goal != nil, colors: colors)
                     .frame(height: 34).accessibilityHidden(true)
                 HStack(spacing: 6) {
-                    Label(p.charge.map { "当前 " + number($0) + "%" } ?? "电量未更新",systemImage:"circle")
+                    Label(p.charge.map { idle ? "当前电量" : "当前 " + number($0) + "%" } ?? "电量未更新",systemImage:"circle")
                     Spacer(minLength: 0)
                     if idle {
-                        Label("预留 " + number(reserve) + "%",systemImage:"rectangle.portrait.fill")
+                        Label("到达预留",systemImage:"rectangle.portrait.fill")
                     } else if let goal = p.goal {
                         Label("出发目标 " + number(goal) + "%",systemImage:"rectangle.portrait.fill")
                     }
@@ -197,13 +197,15 @@ struct RoutePane: View {
                 }
                 Text(advice(p)).font(.subheadline.weight(.medium))
                     .foregroundStyle(p.needsCharge ? colors.amber : Color.primary)
-                HStack(spacing: 5) {
-                    if p.charge != nil {
-                        Label(sourceTime, systemImage:"clock").foregroundStyle(stale ? colors.amber:colors.muted)
-                        Text("·")
-                    }
-                    Text(basis)
-                }.font(.caption).foregroundStyle(colors.muted)
+                if !demo {
+                    HStack(spacing:5) {
+                        if p.charge != nil {
+                            Label(sourceTime,systemImage:"clock").foregroundStyle(stale ? colors.amber:colors.muted)
+                            Text("·")
+                        }
+                        Text(basis)
+                    }.font(.caption).foregroundStyle(colors.muted)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -212,7 +214,7 @@ struct RoutePane: View {
     }
 
     private func advice(_ p: RouteEstimate) -> String {
-        if p.distance == 0 { return "输入单程距离，查看抵达电量。" }
+        if p.distance == 0 { return "输入单程里程，估算抵达电量。" }
         if p.goal == nil { return "请先补充个人实测或参考电耗。" }
         if p.enRoute > 0 { return "按满电出发，途中仍需安排补能。" }
         guard let gap = p.shortfall, let arrival = p.arrival else { return "更新当前电量后可估算抵达余量。" }
@@ -257,7 +259,7 @@ struct RoutePane: View {
                     Text("往返").tag(true)
                 }.pickerStyle(.segmented).frame(maxWidth: 152)
             }
-            Text("填写计划行驶距离，用来估算抵达电量。往返按两倍里程计算。").font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
+            if round {Text("填单程距离，往返按两倍计算。").font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
             HStack(spacing: 8) {
                 adjust(-10)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {

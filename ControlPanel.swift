@@ -202,12 +202,12 @@ private extension CarAction {
     var symbol:String {
         switch self {
         case .lock:"lock.fill"
-        case .unlock:"lock.open"
+        case .unlock:"lock.open.fill"
         case .flash:"light.beacon.max"
         case .horn:"speaker.wave.2.fill"
         case .status:"car.side.fill"
         case .airOn:"fan.fill"
-        case .airOff:"power"
+        case .airOff:"fan.slash.fill"
         case .wheelOn,.wheelOff:"steeringwheel"
         case .heat,.heatOff:"heat.waves"
         case .ventilate,.fanOff:"wind"
@@ -555,11 +555,12 @@ private struct HomeCluster: Identifiable {
 }
 
 private struct HomePress: ButtonStyle {
+    var reported=false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduce
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(!enabled ? 0.42 : configuration.isPressed ? 0.58 : 1)
+            .opacity(!enabled && !reported ? 0.42 : configuration.isPressed ? 0.58 : 1)
             .scaleEffect(configuration.isPressed && !reduce ? 0.955 : 1)
             .animation(reduce ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
     }
@@ -612,6 +613,7 @@ struct SentryBar:View {
     @ObservedObject var store:DriveStore
     @ObservedObject var relay:ControlRelay
     var compact=false
+    var inline=false
     @State private var prompt=ControlRequest()
     @Environment(\.dynamicTypeSize) private var size
 
@@ -625,49 +627,68 @@ struct SentryBar:View {
                     guard fresh.current != target,fresh.phase != .waiting,!relay.opening else {return}
                     prompt.begin(item,relay:relay,store:store)
                 } label:{
-                    Text(target ? "开启":"关闭").font(.subheadline.weight(active ? .semibold:.medium))
+                    Text(inline ? (target ? "开":"关") : (target ? "开启":"关闭")).font(.subheadline.weight(active ? .semibold:.medium))
                         .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(minWidth:52,minHeight:44)
-                        .foregroundStyle(active ? Color.accentColor:Color.primary)
+                        .frame(minWidth:inline ? 44:52,minHeight:44)
+                        .foregroundStyle(active ? Color(red:0,green:0.35,blue:0.76):Color.primary)
                         .background {
                             if active {
-                                Capsule().fill(Color(uiColor:.systemBackground))
+                                Capsule().fill(.white)
                                     .padding(.vertical,3).shadow(color:.black.opacity(0.09),radius:2,y:1)
                             }
                         }.contentShape(Capsule())
-                }.buttonStyle(.plain)
+                }.buttonStyle(HomePress(reported:active))
                 .accessibilityLabel(item.label).accessibilityValue(active ? "上报状态":"核对后操作")
                 .accessibilityAddTraits(active ? .isSelected:[])
                 .accessibilityIdentifier("control."+item.id)
                 .disabled(active || store.roadSignal || relay.opening || reading.phase == .waiting)
             }
-        }.padding(.horizontal,3).background(.secondary.opacity(0.10),in:Capsule())
+        }.padding(.horizontal,3).background(.primary.opacity(0.065),in:Capsule())
+    }
+
+    private func strip(_ reading:SentryReading)->some View {
+        HStack(spacing:7) {
+            Image(systemName:reading.current == true ? "checkmark.shield.fill":"shield")
+                .foregroundStyle(reading.current == true ? Color.teal:Color.secondary).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:1) {
+                Text("哨兵").font(.subheadline.weight(.medium)).fixedSize()
+                if reading.phase != .recent && reading.phase != .demo {
+                    Text(reading.text).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }.accessibilityElement(children:.ignore)
+                .accessibilityLabel("哨兵模式，"+reading.text).accessibilityIdentifier("sentry.status")
+            choices(reading)
+        }.fixedSize(horizontal:true,vertical:false)
     }
 
     var body:some View {
         TimelineView(.periodic(from:.now,by:15)) { tick in
             let reading=store.sentryReading(at:tick.date)
-            VStack(alignment:.leading,spacing:8) {
-                let layout=size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)):AnyLayout(HStackLayout(spacing:6))
-                layout {
-                    SentryIndicator(reading:reading).frame(maxWidth:.infinity,alignment:.leading)
-                    HStack(spacing:4) {
-                        if !compact && store.automaticChecks {
-                            Button {Task {await store.refreshForSentry()}} label:{
-                                Image(systemName:"arrow.clockwise").frame(width:44,height:44)
-                            }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                                .accessibilityIdentifier("sentry.refresh").accessibilityLabel("刷新哨兵状态")
-                                .disabled(relay.opening || store.roadSignal)
+            if inline {
+                strip(reading)
+            } else {
+                VStack(alignment:.leading,spacing:8) {
+                    let layout=size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)):AnyLayout(HStackLayout(spacing:6))
+                    layout {
+                        SentryIndicator(reading:reading).frame(maxWidth:.infinity,alignment:.leading)
+                        HStack(spacing:4) {
+                            if !compact && store.automaticChecks {
+                                Button {Task {await store.refreshForSentry()}} label:{
+                                    Image(systemName:"arrow.clockwise").frame(width:44,height:44)
+                                }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                    .accessibilityIdentifier("sentry.refresh").accessibilityLabel("刷新哨兵状态")
+                                    .disabled(relay.opening || store.roadSignal)
+                            }
+                            choices(reading)
                         }
-                        choices(reading)
+                    }
+                    if !compact && reading.phase != .demo {
+                        Text(reading.explanation).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal:false,vertical:true)
                     }
                 }
-                if !compact {
-                    Text(reading.explanation).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal:false,vertical:true)
-                }
+                .padding(.horizontal,14).padding(.vertical,compact ? 7:13).modifier(ControlGlass())
             }
-            .padding(.horizontal,14).padding(.vertical,compact ? 7:13).modifier(ControlGlass())
         }.modifier(ControlPrompt(relay:relay,store:store,prompt:$prompt))
     }
 }
@@ -677,11 +698,124 @@ private extension SentryReading {
         switch phase {
         case .demo:"演示模式不连接车，不会发送指令。"
         case .missing,.conflict:"未取得明确的开关信号。请刷新车况，或在极氪 App 核对。"
-        case .previous:"仅供回看。操作前需在 15 分钟内上报 P 挡和零车速。"
+        case .previous:"上次状态仅供参考。操作前需 15 分钟内的静止 P 挡上报。"
         case .waiting:"已请求更改，等待新的车辆上报。请在极氪 App 核实。"
         case .unavailable:"请检查手机直连和同步状态。"
-        case .recent:"状态取自车辆上报。开关已开启不代表正在录像。"
+        case .recent:"开启不代表正在录像。"
         }
+    }
+}
+
+// These are fixed commands. Only a vehicle report can select a side of the control.
+private extension ControlRelay {
+    func awaitingReport(_ items:[CarAction],since report:Date?,at now:Date)->Bool {
+        let stamp=report ?? .distantPast
+        if let owner,let start=owner.started,stamp<=start,
+           items.contains(where:{$0.id==owner.review.action.rawValue}),
+           owner.outcome != .denied,owner.outcome != .rejected {return true}
+        if let run,items.contains(run.action),stamp<=run.started {
+            return run.waiting(at:now) || (run.outcome == .success && run.inWindow(now))
+        }
+        return false
+    }
+}
+
+private struct VehicleCommandPair:View {
+    let first:CarAction
+    let second:CarAction
+    @ObservedObject var store:DriveStore
+    @ObservedObject var relay:ControlRelay
+    var compact=false
+    let select:(CarAction)->Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var thumb
+    @AppStorage(OwnerClimate.key) private var climateDefault=OwnerClimate.original.rawValue
+    private var air:Bool {first == .airOn || first == .airOff}
+
+    private func choices(_ active:CarAction?)->some View {
+        HStack(spacing:0) {
+            ForEach([first,second]) { item in
+                let current=item==active
+                Button {select(item)} label:{
+                    Image(systemName:item.symbol)
+                        .font(.system(size:compact ? 20:21,weight:.medium))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(current ? Color(red:0,green:0.35,blue:0.76):Color.primary.opacity(0.80))
+                        .frame(minWidth:44,maxWidth:.infinity,minHeight:44)
+                        .background {
+                            if current {
+                                Capsule().fill(.white)
+                                    .shadow(color:.black.opacity(0.12),radius:2,y:1)
+                                    .matchedGeometryEffect(id:"report",in:thumb)
+                                    .padding(3)
+                            }
+                        }.contentShape(Rectangle())
+                }.buttonStyle(HomePress())
+                    .accessibilityIdentifier((compact ? "garage.action.":"control.")+item.id)
+                    .accessibilityLabel(item.label)
+                    .accessibilityValue(current ? "上报状态":"")
+                    .accessibilityHint("先核对操作和车辆，确认后还需验证身份")
+                    .accessibilityAddTraits(current ? .isSelected:[])
+                    .disabled(relay.opening || store.roadSignal)
+            }
+        }
+        .animation(reduceMotion ? nil:.snappy(duration:0.24),value:active)
+        .background(scheme == .dark ? Color.black.opacity(0.20):Color.black.opacity(0.055),in:Capsule())
+        .overlay { if active==nil { Rectangle().fill(.secondary.opacity(0.24)).frame(width:1,height:16).allowsHitTesting(false) } }
+    }
+
+    private func pair(at now:Date)->some View {
+        let signals=DuoSignals(store:store,now:now)
+        let waiting=relay.awaitingReport([first,second],since:signals.statusAt,at:now)
+        let stale=signals.statusAt.map{now.timeIntervalSince($0)>900} ?? false
+        let status:CarAction? = {
+            guard !waiting,!stale,store.detailNote==nil,!store.roadSignal else {return nil}
+            if !air {return signals.locked.map{$0 ? .lock:.unlock}}
+            guard store.automaticChecks,store.syncError==nil,let value=store.remoteClimate,
+                  let frame=store.matchedFrame,frame.at==value.at,!frame.old(now) else {return nil}
+            return value.on ? .airOn:.airOff
+        }()
+        let caption:String = {
+            if waiting {return "待上报"}
+            if air {
+                if compact,let temp=signals.cabin {
+                    return "车内 "+temp.formatted(.number.precision(.fractionLength(0...1)))+"°"
+                }
+                return status.map{$0 == .airOn ? "已开启":"已关闭"} ?? "待确认"
+            }
+            if let status {return status == .lock ? "已上锁":"未上锁"}
+            if stale,let locked=signals.locked {return locked ? "上次已锁":"上次未锁"}
+            return signals.lockInferred ? "推测已锁":"待确认"
+        }()
+        let title=air ? "空调":"车锁"
+        let layout=compact || size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment:compact ? .center:.leading,spacing:compact ? 0:10))
+            : AnyLayout(HStackLayout(spacing:12))
+        return layout {
+            if compact {
+                HStack(spacing:6) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text(caption).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(scheme == .dark ? 0.85:0.67))
+                }.lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
+                    .frame(maxWidth:.infinity,maxHeight:.infinity).accessibilityElement(children:.combine)
+            } else {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(air ? "远程空调":title).font(.headline)
+                    Text(caption).font(.subheadline).foregroundStyle(.secondary)
+                    if air {
+                        Text("预设 "+(OwnerClimate(rawValue:climateDefault) ?? .original).caption)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityHint("确认时可调")
+                    }
+                }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+            }
+            choices(status).frame(maxWidth:compact || size.isAccessibilitySize ? .infinity:148)
+        }
+    }
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:15)){ tick in pair(at:tick.date) }
     }
 }
 
@@ -697,9 +831,7 @@ struct HomeControls:View {
     @Environment(\.colorScheme) private var scheme
     private var dark: Bool { scheme == .dark }
     private var blue: Color { dark ? Color(red:0.47,green:0.83,blue:1) : Color(red:0.01,green:0.38,blue:0.76) }
-    private var mint: Color { dark ? Color(red:0.44,green:0.94,blue:0.80) : Color(red:0.0,green:0.44,blue:0.36) }
-    private var amber: Color { dark ? Color(red:1,green:0.79,blue:0.47) : Color(red:0.66,green:0.32,blue:0.02) }
-    private var keyHeight: CGFloat { floating ? 98 : 104 }
+    private var keyHeight: CGFloat { floating ? 92 : 96 }
 
     private func edit() { editing=true }
 
@@ -715,56 +847,16 @@ struct HomeControls:View {
             .accessibilityValue(item == .status ? "打开本机车况中心" : native ? "App 内车控，需核对车辆和机主身份" : ready ? item.hint:"配置快捷指令")
     }
 
-    private func pairHeading(air: Bool, signals: DuoSignals) -> some View {
-        let past = signals.statusAt.map { Date().timeIntervalSince($0)>900 } ?? false
-        let lock = signals.locked.map { past ? ($0 ? "上次已锁" : "上次未锁") : ($0 ? "已上锁" : "未上锁") } ?? (signals.lockInferred ? "推测已锁" : "车锁")
-        let cabin = signals.cabin.map { $0.formatted(.number.precision(.fractionLength(0...1))) + "°" }
-        let icon = air ? "fan.fill" : signals.locked == false ? "lock.open.fill" :
-            signals.locked == true ? "lock.fill" : "key.horizontal"
-        let shade: Color = air ? blue : signals.locked == false ? amber : signals.locked == true && !past ? mint : .primary.opacity(0.75)
-        return HStack(spacing: 7) {
-            Image(systemName:icon).font(.system(size:19,weight:.medium))
-                .symbolRenderingMode(.monochrome).foregroundStyle(shade)
-            if air && cabin != nil { Text("车内").font(.caption2).foregroundStyle(.primary.opacity(0.74)).lineLimit(1) }
-            Text(air ? cabin ?? "空调" : lock)
-                .font(.system(size:air && cabin != nil ? 19:15,weight:.semibold,design:.rounded))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.77)
-        }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            .accessibilityElement(children:.ignore)
-            .accessibilityLabel(air ? cabin.map{"车内温度 "+$0} ?? "空调" : lock)
-    }
-
-    private func paired(_ first: CarAction, _ second: CarAction, signals: DuoSignals) -> some View {
-        let air = first == .airOn || first == .airOff
-        return VStack(spacing: 0) {
-            pairHeading(air:air,signals:signals)
-            HStack(spacing:0) {
-                ForEach([first,second]) { item in
-                    if item == second { Divider().frame(height:16) }
-                    key(item) { _ in
-                        Text(item.compactLabel).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.70)
-                            .frame(minWidth:44,maxWidth:.infinity,minHeight:44)
-                    }
-                }
-            }.background(Capsule().fill(.white.opacity(dark ? 0.11 : 0.64)))
-                .overlay(Capsule().strokeBorder(.white.opacity(dark ? 0.12 : 0.45),lineWidth:0.7))
-        }.frame(height:keyHeight-12)
-    }
-
     private func single(_ item: CarAction, large: Bool = false) -> some View {
         key(item) { ready in
             VStack(spacing:0) {
-                ZStack {
-                    if item == .horn {
-                        Circle().stroke(blue.opacity(0.14), lineWidth:1).frame(width:44,height:44)
-                        Circle().fill(blue.opacity(0.10)).frame(width:34,height:34)
-                    }
-                    Image(systemName:item.symbol).font(.system(size:item == .horn ? 18:22,weight:.medium))
-                        .symbolRenderingMode(.monochrome).foregroundStyle(blue)
-                }.frame(height:46)
-                Text(item.compactLabel).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                Text(item.compactLabel).font(.footnote.weight(.semibold)).multilineTextAlignment(.center)
                     .lineLimit(large || item.compactLabel.count > 4 ? 2:1).minimumScaleFactor(0.74)
-                    .frame(minHeight:large ? 36 : 30)
+                    .frame(minHeight:large ? 36:nil,maxHeight:large ? nil:.infinity)
+                Image(systemName:item.symbol).font(.system(size:item == .horn ? 19:21,weight:.medium))
+                    .symbolRenderingMode(.monochrome).foregroundStyle(blue)
+                    .frame(width:44,height:44)
+                    .background {if item == .horn {Circle().fill(blue.opacity(0.12))}}
             }.padding(.horizontal,3).padding(.vertical,large ? 8:0)
                 .frame(maxWidth:.infinity,minHeight:large ? 100 : keyHeight-12)
                 .overlay(alignment:.topTrailing) {
@@ -790,36 +882,45 @@ struct HomeControls:View {
             .accessibilityLabel("全部车控与编辑").accessibilityIdentifier("garage.more")
     }
 
-    private var heading: some View {
-        HStack(spacing: 2) {
-            Text("常用车控").font(.headline)
+    private func heading(narrow:Bool=false) -> some View {
+        HStack(spacing:typeSize.isAccessibilitySize ? 8:2) {
+            if typeSize >= .xxLarge {
+                Text("常用车控").font(.headline)
+            } else {
+                SentryBar(store:store,relay:relay,compact:true,inline:true)
+            }
             Spacer(minLength: 0)
             Button(action:edit) {
-                Image(systemName:"slider.horizontal.3").font(.body.weight(.medium)).frame(width:44,height:44)
+                Image(systemName:"slider.horizontal.3").font(.body.weight(.medium)).frame(width:44,height:44).contentShape(Rectangle())
             }.accessibilityLabel("编辑常用车控").accessibilityIdentifier("garage.edit")
             Button(action:openAll) {
-                HStack(spacing:4){Text("全部车控");Image(systemName:"chevron.right").font(.caption.bold())}
-                    .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                if typeSize >= .xxLarge || narrow {
+                    Image(systemName:"square.grid.2x2").font(.body.weight(.medium)).frame(width:44,height:44).contentShape(Rectangle())
+                } else {
+                    HStack(spacing:4){Text("全部车控");Image(systemName:"chevron.right").font(.caption.bold())}
+                        .font(.subheadline.weight(.medium)).frame(minHeight:44).contentShape(Rectangle())
+                }
             }.accessibilityLabel("车辆控制").accessibilityIdentifier("garage.controls")
-        }.buttonStyle(.plain).padding(.horizontal,4)
+        }.buttonStyle(.plain)
     }
 
-    private func deck(width: CGFloat, at now: Date) -> some View {
+    private func deck(width: CGFloat) -> some View {
         let clusters = HomeCluster.layout(home.actions)
         let gap: CGFloat = floating ? 10:8
         let room = width - 16 - (floating ? 44+gap : 0) - CGFloat(clusters.count-1)*gap
-        let unit = max(52, room / CGFloat(home.actions.count))
-        let signals = DuoSignals(store:store,now:now)
+        let unit = max(48, room / CGFloat(home.actions.count))
         return HStack(spacing:gap) {
             ForEach(clusters) { group in
                 if let second = group.second {
-                    paired(group.first,second,signals:signals).frame(width:unit*2)
+                    VehicleCommandPair(first:group.first,second:second,store:store,relay:relay,compact:true) {
+                        prompt.begin($0,relay:relay,store:store)
+                    }.frame(width:unit*2)
                 } else {
                     single(group.first).frame(width:unit)
                 }
             }
             if floating {more}
-        }.padding(.horizontal,8).padding(.vertical,6).modifier(ControlGlass())
+        }.padding(.horizontal,8).padding(.vertical,6)
     }
 
     @ViewBuilder private var controls:some View {
@@ -838,13 +939,10 @@ struct HomeControls:View {
             }
         } else {
             GeometryReader { geo in
-                TimelineView(.everyMinute) { _ in
-                    let now = Date()
-                    if geo.size.width < (floating ? 370 : 308) {
-                        ScrollView(.horizontal) {deck(width:geo.size.width,at:now)}.scrollIndicators(.hidden)
-                    } else {
-                        deck(width:geo.size.width,at:now)
-                    }
+                if geo.size.width < (floating ? 370 : 308) {
+                    ScrollView(.horizontal) {deck(width:geo.size.width)}.scrollIndicators(.hidden)
+                } else {
+                    deck(width:geo.size.width)
                 }
             }.frame(height:keyHeight)
         }
@@ -852,13 +950,27 @@ struct HomeControls:View {
 
     var body:some View {
         VStack(spacing: floating ? 6:4) {
-            if !floating {heading}
-            controls
-            if !floating {SentryBar(store:store,relay:relay,compact:true)}
+            if floating {
+                if typeSize.isAccessibilitySize {controls}
+                else {controls.modifier(ControlGlass())}
+            } else if typeSize >= .xxLarge {
+                heading().padding(.horizontal,4)
+                if typeSize.isAccessibilitySize {controls}
+                else {controls.modifier(ControlGlass())}
+                SentryBar(store:store,relay:relay,compact:true)
+            } else {
+                VStack(spacing:4) {
+                    controls
+                    Divider().padding(.horizontal,12)
+                    GeometryReader { geo in
+                        heading(narrow:geo.size.width<320)
+                    }.frame(height:44).padding(.horizontal,14).padding(.bottom,6)
+                }.modifier(ControlGlass())
+            }
             if store.roadSignal || relay.hasMessage {
                 VStack(alignment:.leading,spacing:5) {
                     if store.roadSignal {
-                        Label("有行驶信号或车况冲突，请停妥并等候新上报。",systemImage:"info.circle")
+                        Label(DuoSignals(store:store,now:Date()).isMoving ? "行驶中 · 停妥后再操作":"车辆在挡或信号冲突，请停妥并等新上报。",systemImage:"info.circle")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if relay.hasMessage {
@@ -931,7 +1043,6 @@ struct ControlPanel: View {
     @State private var prompt=ControlRequest()
     @State private var managing=false
     @State private var shortcuts=false
-    @AppStorage(OwnerClimate.key) private var climateDefault=OwnerClimate.original.rawValue
     private var accent:Color {scheme == .dark ? Color(red:0.48,green:0.81,blue:1):Color(red:0,green:0.34,blue:0.71)}
     private var configured:Int {relay.consent.known.count}
 
@@ -946,15 +1057,17 @@ struct ControlPanel: View {
                             if wide {
                                 HStack(alignment:.top,spacing:16) {
                                     OwnerVehicleCard(store:store,wide:true){request(.status)}
-                                    VStack(spacing:14){SentryBar(store:store,relay:relay);climate;access}.frame(maxWidth:.infinity)
+                                    VStack(spacing:14){nativeControls;SentryBar(store:store,relay:relay)}.frame(maxWidth:.infinity)
                                 }
                             } else {
                                 OwnerVehicleCard(store:store,wide:false){request(.status)}
+                                nativeControls
                                 SentryBar(store:store,relay:relay)
-                                climate;access
                             }
-                            Text("非官方直连 · 每次操作都需确认车辆并验证机主身份。")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            if !store.isDemo {
+                                Text("非官方直连 · 逐次核车并验证身份")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
                         }.padding(.horizontal,16).padding(.vertical,12)
                     }
                 } else if wide {
@@ -999,56 +1112,49 @@ struct ControlPanel: View {
     private func request(_ item:CarAction) {prompt.begin(item,relay:relay,store:store,official:shortcuts && item != .status)}
 
     private var summary:some View {
-        VStack(alignment:.leading,spacing:12){
+        VStack(alignment:.leading,spacing:8){
             Picker("车控方式",selection:$shortcuts) {
                 Text("App 内").tag(false)
                 Text("系统快捷指令 ↗").tag(true)
             }.pickerStyle(.segmented).disabled(relay.opening)
             if shortcuts {
-                Text("此页会在确认后打开系统快捷指令。已关联 \(configured)/\(CarAction.all.count) 项，请核对官方 App 当前选车。")
+                Text("已关联 \(configured)/\(CarAction.all.count) 项。确认后跳转快捷指令，请先核对极氪 App 当前车辆。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if store.isDemo {
-                Text("演示模式 · 仅预览，无法发送指令").font(.footnote).foregroundStyle(.secondary)
+                Text("演示模式 · 不发送指令").font(.footnote).foregroundStyle(.secondary)
             } else if !shortcuts && !store.automaticChecks {
                 Text("请先在「更多 → 自动同步」启用手机直连。也可单独选择系统快捷指令。").font(.footnote).foregroundStyle(.secondary)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
+    private var nativeControls:some View {
+        VStack(spacing:15) {
+            VehicleCommandPair(first:.airOn,second:.airOff,store:store,relay:relay,select:request)
+            Divider()
+            VehicleCommandPair(first:.lock,second:.unlock,store:store,relay:relay,select:request)
+            Divider()
+            key(.horn,"鸣笛寻车","speaker.wave.2.fill")
+            Text(store.roadSignal ? "车辆信号异常或仍在挡，请停妥并等待新上报。":"解锁前请到车旁，鸣笛前留意周围。")
+                .font(.caption).foregroundStyle(.secondary)
+        }.controlCard()
+    }
     private var access:some View{
         VStack(alignment:.leading,spacing:12) {
             title("车锁与寻车","lock.shield")
             pair(.lock,.unlock,first:"上锁",second:"解锁",icon1:"lock",icon2:"lock.open")
-            if shortcuts {pair(.flash,.horn,first:"闪灯",second:"闪灯鸣笛")}
-            else {key(.horn,"鸣笛寻车","speaker.wave.2.fill")}
-            Text(store.roadSignal ? "车辆信号异常或仍在挡，请停妥并等待新上报。":"确认车辆已停妥。解锁前请到车旁，鸣笛前请留意周围。")
+            pair(.flash,.horn,first:"闪灯",second:"闪灯鸣笛")
+            Text(store.roadSignal ? "车辆信号异常或仍在挡，请停妥并等待新上报。":"请停妥后操作。解锁前请到车旁，鸣笛前留意周围。")
                 .font(.caption).foregroundStyle(.secondary)
         }.controlCard()
     }
     private var climate:some View{
         VStack(alignment:.leading,spacing:13){
-            HStack {
-                title("空调","fan.fill")
-                Spacer()
-                if !shortcuts {
-                    TimelineView(.periodic(from:.now,by:10)) { tick in
-                        if let value=store.remoteClimate,store.automaticChecks,store.syncError==nil,
-                           store.detailNote==nil,let frame=store.matchedFrame,frame.at==value.at,!frame.old(tick.date) {
-                            Text(value.on ? "远程空调 · 已开":"远程空调 · 已关").font(.subheadline.weight(.medium))
-                                .foregroundStyle(value.on ? accent:.secondary)
-                        }
-                    }
-                }
-            }
-            pair(.airOn,.airOff,first:"打开空调",second:"关闭空调")
-            if shortcuts {
-                Divider()
-                title("方向盘加热","steeringwheel")
-                pair(.wheelOn,.wheelOff)
-            } else {
-                Label("常用 "+(OwnerClimate(rawValue:climateDefault) ?? .original).caption+" · 核对时可调",systemImage:"timer")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            title("空调","fan.fill")
+            pair(.airOn,.airOff,first:"打开空调",second:"关闭空调",icon1:CarAction.airOn.symbol,icon2:CarAction.airOff.symbol)
+            Divider()
+            title("方向盘加热","steeringwheel")
+            pair(.wheelOn,.wheelOff)
         }.controlCard()
     }
     private var seats:some View{

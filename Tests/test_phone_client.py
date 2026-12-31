@@ -162,6 +162,31 @@ class PhoneTest(unittest.TestCase):
         self.assertIsNone(row["tyres_kpa"])
         self.assertIsNone(row["cabin_c"])
 
+    def test_onboarding_report_format(self):
+        for stamp in (AT // 1000, str(AT // 1000), str(AT), float(AT), " "+str(AT)+" "):
+            request.side_effect=[response(dict(updateTime=stamp, electricVehicleStatus={"chargeLevel":" 64.5 "}, vin=CAR))]
+            result=run()
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["reading"]["at"], AT)
+            self.assertEqual(result["reading"]["battery_pct"], 64.5)
+            self.assertNotIn("reason",result)
+
+    def test_read_failure_reason_is_redacted(self):
+        for bad, expected in [
+            ({"updateTime":None},"timestamp"),({"updateTime":AT+5001},"timestamp"),
+            ({"updateTime":int(AT/1000)+6},"timestamp"),({"updateTime":AT/1000+0.125},"timestamp"),
+            ({"updateTime":AT*1000},"timestamp"),({"updateTime":True},"timestamp"),
+            ({"updateTime":str(AT)+"sensitive"},"timestamp"),
+            ({"electricVehicleStatus":{}},"battery"),
+            ({"electricVehicleStatus":{"chargeLevel":101}},"battery"),
+            ({"electricVehicleStatus":{"chargeLevel":"sensitive"}},"battery"),
+            ({"vin":OTHER},"identity"),({"basic":{"vin":OTHER}},"identity")]:
+            request.side_effect=[response({**SAMPLE,**bad})]
+            result=run()
+            self.assertEqual(result["reason"],expected)
+            self.assertEqual(result["status"],"auth" if expected=="identity" else "temporary")
+            self.assertEqual(set(result), {"status","reason","session"})
+
     def test_display_fields_are_restricted_and_timestamped(self):
         ev = dict(SAMPLE["electricVehicleStatus"], statusOfChargerConnection=3,
                   dcDcConnectStatus=0, chargerState="2", chargeIAct=16, chargeUAct="220",

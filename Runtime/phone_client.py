@@ -168,17 +168,24 @@ def _last_position(data):
 
 def _reading(data, vin):
     now = time.time_ns() // 1_000_000
-    at = data.get("updateTime")
-    if not re.fullmatch("[1-9][0-9]{12}", str(at)) or int(at) > now:
-        raise _Failure("temporary")
     for part in (data, data.get("basic")):
         if isinstance(part, dict) and part.get("vin") not in (None, vin):
-            raise _Failure("auth")
+            raise _Failure("auth", None, "identity")
+    at = data.get("updateTime")
+    if type(at) is float and at.is_integer():
+        at = int(at)
+    stamp = str(at).strip()
+    if not re.fullmatch(r"[1-9](?:[0-9]{9}|[0-9]{12})", stamp):
+        raise _Failure("temporary", None, "timestamp")
+    at = int(stamp) * (1000 if len(stamp) == 10 else 1)
+    if at > now:
+        raise _Failure("temporary", None, "timestamp")
     ev = data.get("electricVehicleStatus")
     maint = data.get("additionalMaintenanceStatus")
-    charge = _field(ev, "chargeLevel", 0, 100)
+    level = ev.get("chargeLevel") if isinstance(ev, dict) else None
+    charge = _field({"chargeLevel": level.strip()} if isinstance(level, str) else ev, "chargeLevel", 0, 100)
     if charge is None:
-        raise _Failure("temporary")
+        raise _Failure("temporary", None, "battery")
     tyres = [_field(maint, "tyreStatus" + side, 100, 500) for side in _SIDES]
     fields = _display_fields(data, now)
     if None in tyres:
@@ -279,6 +286,8 @@ def call(payload: str) -> str:
         result["status"] = "ok"
     except _Failure as exc:
         result["status"] = exc.args[0]
+        if len(exc.args) == 3 and exc.args[2] in ("identity", "timestamp", "battery"):
+            result["reason"] = exc.args[2]
         if len(exc.args) == 2 and exc.args[1]:
             result["retryAfter"] = exc.args[1]
     except api.errors.ZeekrAuthError:

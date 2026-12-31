@@ -31,6 +31,19 @@ final class PhoneExchange: @unchecked Sendable {
             PhoneSample(at:at,checked:time,battery_pct:battery,range_km:range,odometer_km:nil,
                         tyres_kpa:nil,cabin_c:nil)
         }
+        var relink = sparse(first.at)
+        try relink.reconcileDisplay(with:first.point)
+        precondition(relink.range_km==340 && relink.odometer_km==9000)
+        precondition(relink.tyres_kpa==nil && relink.cabin_c==nil && relink.signals==nil && relink.remoteClimate==nil)
+        for offset:Int64 in [-1,1] {
+            var other=sparse(first.at+offset)
+            try other.reconcileDisplay(with:first.point)
+            precondition(other.range_km==nil && other.odometer_km==nil)
+        }
+        for var invalid in [sparse(first.at,70),sparse(first.at,range:341)] {
+            do {try invalid.reconcileDisplay(with:first.point);fatalError("same-report mismatch accepted")}
+            catch PhoneIssue.history {}
+        }
         try state.accept(sparse(first.at),now:now)
         let merged=state.queue[0]
         precondition(state.queue.count==1 && merged.checked==time && merged.range_km==340 &&

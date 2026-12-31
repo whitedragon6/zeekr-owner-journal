@@ -36,6 +36,8 @@ struct Cockpit: View {
     @AppStorage("trip.round") private var round=false
     @AppStorage("trip.reserve") private var reserve=15.0
     @ObservedObject var relay:ControlRelay
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var connectedNote:String?
     @State private var showControls=false
     @State private var showCommute=false
     @AppStorage("commute.open.v1") private var commuteOpen=0.0
@@ -76,7 +78,6 @@ struct Cockpit: View {
     private var car:CarReading? {store.latest}
     private var distance:Int? {store.estimate(reserve:reserve)}
     private var light:Bool { scheme == .light }
-    private var ink:Color {light ? Color(red:0.052,green:0.122,blue:0.208):.white}
     private var blue:Color {light ? Color(red:0,green:0.36,blue:0.78):Color(red:0.43,green:0.79,blue:1)}
     private var sky:Color {light ? Color(red:0.74,green:0.855,blue:0.98) : Color(red:0.068,green:0.128,blue:0.242)}
     private func jump(_ page:Deck) {
@@ -174,6 +175,11 @@ struct Cockpit: View {
     }
     var body:some View {
         sheets
+        .task(id:connectedNote) {
+            guard connectedNote != nil else {return}
+            do {try await Task.sleep(for:.seconds(5))} catch {return}
+            connectedNote=nil
+        }
         .onChange(of:backdrop){_,_ in selected=nil}
         .onChange(of:reserve){_,_ in if store.toolPage != nil {store.updateWeb()}}
         .fullScreenCover(isPresented:$duoViewer) {
@@ -251,20 +257,22 @@ struct Cockpit: View {
     private var reportButton:some View {
         HStack(spacing:10){
             Button{overlay = .link}label:{
-                Label(store.isDemo ? "演示 · 连接车辆":(store.syncError != nil ? "同步异常 · 查看":store.currentNote),systemImage:store.isDemo ? "play.circle":"clock")
+                Label(connectedNote ?? (store.isDemo ? "演示 · 连接车辆":(store.syncError != nil ? "同步异常 · 查看":store.currentNote)),systemImage:connectedNote != nil ? "checkmark.circle.fill":store.isDemo ? "play.circle":"clock")
                     .font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.78)
-                    .frame(minHeight:36)
-            }.accessibilityIdentifier("duo.sync")
-            Button { if store.connected {Task{await store.refreshOwner()}} else {overlay = .link} } label:{
-                Image(systemName:"arrow.clockwise").font(.body.weight(.medium)).frame(width:40,height:40)
-            }.disabled(store.syncing).duoCapsule().accessibilityLabel("刷新车况")
+                    .frame(minHeight:44).contentShape(Rectangle())
+            }.accessibilityIdentifier(connectedNote == nil ? "duo.sync":"direct.success")
+            if !store.isDemo {
+                Button { if store.connected {Task{await store.refreshOwner()}} else {overlay = .link} } label:{
+                    Image(systemName:"arrow.clockwise").font(.body.weight(.medium)).frame(width:44,height:44)
+                }.disabled(store.syncing).duoCapsule().accessibilityLabel("刷新车况")
+            }
         }
     }
     private var readout:some View {
         HStack(alignment:.center,spacing:16){
             HStack(alignment:.firstTextBaseline,spacing:5){
                 Text(car?.range.map{String(Int($0.rounded()))} ?? "—").numberStyle(45,.medium)
-                Text("km 表显").font(.footnote.weight(.medium))
+                Text("km 表显").font(.system(size:13,weight:.medium))
             }
             VStack(alignment:.trailing,spacing:5){
                 Text(car?.batteryText ?? "—").numberStyle(23,.semibold)
@@ -276,12 +284,12 @@ struct Cockpit: View {
         }.lineLimit(1).minimumScaleFactor(0.76)
     }
     private var sceneTools:some View {
-        HStack(spacing:8) {
+        HStack(spacing:0) {
             Button{overlay = .appearance}label:{
-                Label(customPhoto ? "本机照片":GaragePlace.name(sceneKey),systemImage:"photo.on.rectangle")
-                    .font(.subheadline.weight(.medium)).padding(.horizontal,13).frame(height:40)
-            }.duoCapsule()
+                Image(systemName:"photo.on.rectangle").frame(width:44,height:44).contentShape(Rectangle())
+            }.accessibilityLabel("更换背景").accessibilityValue(customPhoto ? "本机照片":GaragePlace.name(sceneKey))
             if !customPhoto {
+                Divider().frame(height:16)
                 Menu{
                     ForEach(0..<3,id:\.self){index in
                         Button(["前侧","正侧","后侧"][index]){position=index;selected=nil}
@@ -289,12 +297,11 @@ struct Cockpit: View {
                     Divider()
                     Button("全屏赏车"){duoViewer=true}
                 }label:{
-                    HStack(spacing:5){
-                        Text(["前侧","正侧","后侧"][min(2,max(0,position))])
-                        Image(systemName:"chevron.down").font(.caption2)
-                    }.font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(height:40)
-                }.duoCapsule().accessibilityIdentifier("duo.pose")
+                    Image(systemName:"rotate.3d").frame(width:44,height:44).contentShape(Rectangle())
+                }.menuIndicator(.hidden).accessibilityLabel("切换视角或全屏赏车")
+                    .accessibilityValue(["前侧","正侧","后侧"][min(2,max(0,position))]).accessibilityIdentifier("duo.pose")
             }
+            Divider().frame(height:16)
             Menu{
                 ForEach(DuoPart.allCases){part in
                     Button {inspect(part)} label:{Label(part.rawValue,systemImage:part.symbol)}
@@ -302,74 +309,88 @@ struct Cockpit: View {
                 Divider()
                 Button("车况中心"){readings()}
             }label:{
-                Image(systemName:"car.side").frame(width:44,height:40)
-            }.accessibilityLabel("选择车辆部位").accessibilityIdentifier("duo.parts").duoCapsule()
-        }.lineLimit(1).minimumScaleFactor(0.75)
+                Image(systemName:"car.side").frame(width:44,height:44).contentShape(Rectangle())
+            }.menuIndicator(.hidden).accessibilityLabel("选择车辆部位").accessibilityIdentifier("duo.parts")
+        }.font(.system(size:17,weight:.medium)).padding(.horizontal,4).duoCapsule()
     }
     private func cockpitStage(_ geo:GeometryProxy,height:CGFloat,left:CGFloat,desk:Bool)->some View {
         let width=geo.size.width
         let inset=geo.safeAreaInsets
         let center=(width+left)/2
         let full=CGSize(width:width+inset.leading+inset.trailing,height:height+inset.top+(desk ? 0:inset.bottom))
-        let carWidth=desk ? min(width*0.66,(height-100)*2.1):min((width-left)*0.91,height*0.80)
+        let carWidth=desk ? min(width*0.63,(height-100)*2.1):min((width-left)*0.83,height*0.76)
         return DuoStage(store:store,background:backdrop,size:full,
-                        centerX:center+inset.leading,floorY:height-(desk ? 26:140)+inset.top,
+                        centerX:center+inset.leading,floorY:height-(desk ? 26:153)+inset.top,
                         carWidth:max(160,carWidth),selected:selected,inspect:inspect)
             .frame(width:width,height:height,alignment:.topLeading)
             .offset(x:-inset.leading,y:-inset.top)
     }
 
     @ViewBuilder private func signalCards(_ s:DuoSignals)->some View {
-        if let part=selected {
-            DuoPartPanel(part:part, signals:s, close:{selected=nil})
+        if let part=selected,part != .charge || (!s.isCharging && s.plugged != true) {
+            DuoPartPanel(part:part,signals:s,close:{selected=nil},
+                         tyresOnCar:!customPhoto && !typeSize.isAccessibilitySize)
         }
-        if (selected == nil || selected == .charge) && (s.isCharging || s.plugged==true) {
-            DuoChargeCard(signals:s,capacity:store.capacity,frames:store.frames,battery:store.latest?.batteryText ?? "—")
+        if s.isCharging || s.plugged==true {
+            if selected == .charge {
+                DuoChargeCard(signals:s,capacity:store.capacity,frames:store.frames,battery:store.latest?.batteryText ?? "—",close:{selected=nil})
+            } else if selected == nil {
+                Button {inspect(.charge)} label:{
+                    VStack(alignment:.leading,spacing:7) {
+                        HStack {
+                            let old=s.statusAt.map{Date().timeIntervalSince($0)>180} ?? true
+                            Label(s.isCharging ? (old ? "上报时充电中":"充电中"):"已接充电枪",systemImage:"bolt.fill")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer(minLength:4)
+                            if s.isCharging,!old,let power=s.powerKW {
+                                Text("约 "+String(format:"%.1f kW",power)).monospacedDigit()
+                                    .font(.subheadline.weight(.medium))
+                            }
+                            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        }
+                        if s.isCharging {
+                            LiveChargeTime(signals:s,capacity:store.capacity,segment:nil,compact:true)
+                        }
+                    }.duoCard(.teal)
+                }.buttonStyle(.plain).accessibilityHint("查看充电上报与进度").accessibilityIdentifier("garage.chargeSummary")
+            }
         }
     }
-    private func vehicleState(_ s:DuoSignals)->some View {
+    private func notice(_ s:DuoSignals)->(text:String,findStation:Bool)? {
         let needsCharge = !s.isCharging && s.plugged != true && !store.stale && store.latest.map({$0.soc<=reserve})==true
         let findStation = needsCharge && !s.isMoving && !store.roadSignal && store.automaticChecks && store.syncError==nil
         let text:String? = {
-            if s.isMoving {return "行驶中 · 停妥后再操作"}
+            if s.isMoving {return store.roadSignal ? nil:"行驶中 · 停妥后再操作"}
             if needsCharge {return findStation ? "已达预留电量 · 找充电站" : "电量已达预留，请安排补能"}
             if s.trunkOpen==true {return "上次上报 · 尾门开启"}
             if s.windows.contains(true) {return "上次上报 · 有车窗未关严"}
             if s.locked==false {return "上次上报 · 车门未锁"}
             return nil
         }()
-        return Group {
-            if let text {
-                Button {
-                    if findStation {map(stations:true)} else {readings()}
-                } label:{
-                    Label(text,systemImage:findStation ? "ev.charger.fill" : s.isMoving ? "car.side":"exclamationmark.circle")
-                        .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,alignment:.leading)
-                }.buttonStyle(.plain).duoCard(.orange)
-            }
+        return text.map{($0,findStation)}
+    }
+    @ViewBuilder private func vehicleState(_ s:DuoSignals) -> some View {
+        if let (text,findStation)=notice(s) {
+            Button {
+                if findStation {map(stations:true)} else {readings()}
+            } label:{
+                Label(text,systemImage:findStation ? "ev.charger.fill" : s.isMoving ? "car.side":"exclamationmark.circle")
+                    .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,alignment:.leading)
+            }.buttonStyle(.plain).duoCard(.orange)
         }
     }
-    private func homeSummary(_ s:DuoSignals,now:Date)->some View {
-        VStack(alignment:.leading,spacing:12){
+    private func homeSummary(_ s:DuoSignals,desk:Bool)->some View {
+        VStack(alignment:.leading,spacing:desk ? 12:16) {
             signalCards(s)
             vehicleState(s)
+            overview(compact:true,links:!desk)
             SentryBar(store:store,relay:relay,compact:true)
-            DuoRangeCard(store:store,reserve:$reserve,explain:{overlay = .model})
-            DuoMonthCard(store:store,now:now){store.section = .energy;jump(.history)}
-            VStack(spacing:0) {
-                action("thermometer.medium","车内温度",s.cabin.map{String(format:"%.1f °C",$0)} ?? "未提供",compact:true){inspect(.cabin)}
-                Divider()
-                action("location.fill","出行试算",compact:true){jump(.route)}
-                Divider()
-                action("tirepressure","四轮胎压",compact:true){inspect(.tyres)}
-            }.duoCard()
-            quickLinks(compact:true)
             commuteEntry
             homeActions
-            trend
+            if hasTrend {trend}
         }
     }
-    @ViewBuilder private func panel(_ page:Deck,width:CGFloat,height:CGFloat)->some View {
+    @ViewBuilder private func panel(_ page:Deck,width:CGFloat,height:CGFloat,desk:Bool=false)->some View {
         if let part=selected,page != .home {
             ScrollView {
                 TimelineView(.periodic(from:.now,by:15)){tick in
@@ -385,7 +406,7 @@ struct Cockpit: View {
         } else if page == .home {
             ScrollView {
                 TimelineView(.periodic(from:.now,by:20)){tick in
-                    homeSummary(DuoSignals(store:store,now:tick.date),now:tick.date)
+                    homeSummary(DuoSignals(store:store,now:tick.date),desk:desk)
                         .padding(.horizontal,2).padding(.vertical,2)
                 }
             }.id(selected).scrollIndicators(.hidden).frame(width:width,height:height)
@@ -448,48 +469,59 @@ struct Cockpit: View {
                     sceneTools
                     Spacer()
                     if page == .home {
+                        if store.automaticChecks {
+                            Button {map(stations:false)} label:{
+                                Image(systemName:"mappin.and.ellipse").frame(width:44,height:44)
+                            }.duoCapsule().accessibilityLabel("位置").accessibilityIdentifier("duo.location")
+                        }
                         Button {map(stations:true)} label:{
-                            Label("充电站",systemImage:"ev.charger.fill").padding(.horizontal,12).frame(height:40)
-                        }.duoCapsule().accessibilityIdentifier("duo.stations")
+                            Image(systemName:"ev.charger.fill").frame(width:44,height:44)
+                        }.duoCapsule().accessibilityLabel("充电站").accessibilityIdentifier("duo.stations")
                     }
-                    Button{readings()}label:{Label("车况",systemImage:"list.bullet").padding(.horizontal,12).frame(height:40)}.duoCapsule()
+                    Button{readings()}label:{Image(systemName:"list.bullet").frame(width:44,height:44)}.duoCapsule().accessibilityLabel("车况中心")
                 }.padding(.horizontal,14)
-                panel(page,width:w-28,height:max(120,h-mid-185))
+                panel(page,width:w-28,height:max(120,h-mid-185),desk:true)
             }.frame(width:w,height:h-top-16,alignment:.top).padding(.top,16)
         }.background(base.ignoresSafeArea())
+    }
+    private func pageAction(_ title:String,_ icon:String,iconOnly:Bool) -> some View {
+        Group {
+            if iconOnly {
+                Image(systemName:icon).frame(width:44,height:44)
+            } else {
+                Label(title,systemImage:icon).font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal:true,vertical:false).padding(.horizontal,11).frame(height:44)
+            }
+        }.contentShape(Rectangle()).liquid().accessibilityLabel(title)
     }
     private func pane(_ page:Deck,_ side:DrivePanel,width:CGFloat,height:CGFloat)->some View {
         let inset:CGFloat=width<360 ? 13:18
         let short=height<410
+        let icons=width<380 || typeSize >= .xLarge
         return ScrollView {
             VStack(alignment:.leading,spacing:19){
                 if side != .trailing {
-                    if store.isDemo {
-                        Button {overlay = .link} label:{
-                            HStack {
-                                Label("演示数据",systemImage:"play.circle")
-                                Spacer()
-                                Text("连接我的车").fontWeight(.medium)
-                                Image(systemName:"chevron.right")
-                            }.font(.subheadline).padding(.horizontal,16).frame(height:44).liquid()
-                        }.padding(.horizontal,inset).padding(.top,8)
-                    }
-                    HStack {
-                        Text(page.rawValue).font(.system(size:short ? 25:32,weight:.bold)).tracking(-0.8)
-                        Spacer()
+                    HStack(spacing:8) {
+                        Text(page.rawValue).font(.system(size:short ? 25:30,weight:.bold)).tracking(-0.6).fixedSize()
+                        if store.isDemo {
+                            Button {overlay = .link} label:{
+                                Label("演示",systemImage:"play.circle").font(.system(size:13,weight:.medium)).fixedSize()
+                                    .padding(.horizontal,10).frame(height:28)
+                                    .background(.tint.opacity(0.10),in:Capsule()).frame(minHeight:44).contentShape(Rectangle())
+                            }.accessibilityLabel("演示数据，连接我的车")
+                        }
+                        Spacer(minLength:0)
                         if page == .history || page == .route {
                             Button {
                                 sceneKM=page == .route ? km*(round ? 2:1) : forecastKM
                                 showScenes=true
                             } label: {
-                                Label("场景",systemImage:"cloud.sun").font(.subheadline.weight(.medium))
-                                    .padding(.horizontal,12).frame(height:42).liquid()
+                                pageAction("场景","cloud.sun",iconOnly:icons)
                             }.accessibilityIdentifier("scenes.open")
                         }
                         if page == .history {
                             Button {reports()} label: {
-                                Label("导入",systemImage:"square.and.arrow.down").font(.subheadline.weight(.medium))
-                                    .padding(.horizontal,14).frame(height:42).liquid()
+                                pageAction("导入","square.and.arrow.down",iconOnly:icons)
                             }.accessibilityIdentifier("history.import")
                         }
                     }.padding(.horizontal,inset+2).padding(.top,short ? 5:16)
@@ -504,14 +536,15 @@ struct Cockpit: View {
                             }.pickerStyle(.segmented)
                         }
                         if store.section == .energy {
-                            if side != .trailing {commuteEntry}
                             if store.automatic && store.consumption.months.isEmpty {
                                 if side != .leading {
                                     VStack(alignment:.leading,spacing:12) {
                                         Label("自动采集",systemImage:"chart.xyaxis.line").font(.headline)
                                         LabeledContent("不同上报",value:"\(store.journey.points.count) 次")
                                         LabeledContent("已观测里程",value:store.journey.observedKM.formatted(.number.precision(.fractionLength(0...1)))+" km")
-                                        Text("从首次同步开始积累行驶样本。相邻上报间隔不超过 10 分钟，连续行驶至少 20 km 且电量下降至少 10 个百分点，才用于校准。不会把未观测的时间补成完整月报。").font(.footnote).foregroundStyle(.secondary)
+                                        DisclosureGroup("哪些行程会用于校准？") {
+                                            Text("相邻上报不超过 10 分钟，连续行驶至少 20 km 且电量下降至少 10 个百分点。未观测的时段不补算。").font(.footnote).foregroundStyle(.secondary)
+                                        }.font(.subheadline)
                                         Button("查看电量与里程"){store.section = .rides}
                                     }.slab()
                                 }
@@ -527,6 +560,7 @@ struct Cockpit: View {
                                     Button("核对行驶区间"){store.section = .rides}
                                 }.slab()
                             }
+                            if side != .trailing {commuteEntry}
                         } else if store.section == .usage {
                             UsageInsights(journey:store.journey,panel:side,days:$lookback,setup:{ value in
                                 km=value;round=false;jump(.route)
@@ -542,8 +576,8 @@ struct Cockpit: View {
                             HistoryPane(journey:store.journey,picked:$store.picked,panel:side,toggle:store.toggle)
                         }
                     case .route:
-                        if side != .trailing {commuteEntry}
                         RoutePane(panel:side,soc:car?.soc,rate:store.rate,basis:store.basis,km:$km,round:$round,reserve:$reserve,stale:store.stale,sourceTime:store.currentNote,demo:store.isDemo,capacity:store.capacity,capacityText:store.capacityText,openStations:{map(stations:true)})
+                        if side != .trailing {commuteEntry}
                         if side != .leading {
                             if !store.isDemo && !store.automatic {
                                 Label("尚未开启自动同步。请前往「更多 → 自动同步」连接车辆。",systemImage:"info.circle").font(.footnote).foregroundStyle(.secondary).slab()
@@ -569,94 +603,135 @@ struct Cockpit: View {
     private func garage(width:CGFloat,height:CGFloat,wide:Bool)->some View {
         let inset:CGFloat=wide ? 20:15
         return ScrollView {
-            VStack(spacing:0) {
-                GarageHero(store:store,background:$backdrop,width:width,height:height,
-                    appearance:{overlay = .appearance},sync:{overlay = .link},inspect:readings,selected:selected,inspectPart:inspect)
-                VStack(spacing:wide ? 11:14) {
-                    if !store.isDemo && (!store.connected || store.syncError != nil) {
-                        action("exclamationmark.circle","自动同步",store.syncHint){overlay = .link}.slab()
-                    }
-                    TimelineView(.periodic(from:.now,by:20)){tick in
-                        let s=DuoSignals(store:store,now:tick.date)
-                        signalCards(s)
-                        vehicleState(s)
-                    }
-                    HomeControls(relay:relay,store:store){showControls=true}
-                    instruments(wide:wide)
-                    quickLinks(compact:width<530)
-                    commuteEntry
-                    if store.pendingShot && !store.automatic {action("doc.viewfinder","核对快捷指令截图","在本机确认读数"){tool("home")}.slab()}
-                    if let error=store.lastError {action("exclamationmark.circle","本机记录",error){overlay = .link}.slab()}
-                    if wide {
-                        HStack(alignment:.top,spacing:14){
-                            trend.frame(maxWidth:.infinity)
-                            homeActions.frame(maxWidth:.infinity)
+            TimelineView(.periodic(from:.now,by:20)) { tick in
+                let signals=DuoSignals(store:store,now:tick.date)
+                let priority=selected==nil && (signals.isCharging || signals.plugged==true || notice(signals) != nil)
+                VStack(spacing:0) {
+                    VStack(spacing:0) {
+                        GarageHero(store:store,background:$backdrop,width:width,height:height,
+                            appearance:{overlay = .appearance},sync:{overlay = .link},inspect:readings,selected:selected,inspectPart:inspect,connectedNote:connectedNote)
+                        VStack(spacing:12) {
+                            if !store.isDemo && (!store.connected || store.syncError != nil) {
+                                action("exclamationmark.circle","自动同步",store.syncHint){overlay = .link}.slab()
+                            }
+                            signalCards(signals)
+                            vehicleState(signals)
+                            HomeControls(relay:relay,store:store){showControls=true}
+                            if priority {
+                                quickLinks(compact:width<530).padding(.vertical,6)
+                                    .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+                            } else {overview(compact:width<530)}
+                        }.padding(.horizontal,inset)
+                    }.frame(minHeight:height,alignment:.top)
+                    VStack(spacing:12) {
+                        if priority {overview(compact:width<530,links:false)}
+                        commuteEntry
+                        if store.pendingShot && !store.automatic {action("doc.viewfinder","核对快捷指令截图","在本机确认读数"){tool("home")}.slab()}
+                        if let error=store.lastError {action("exclamationmark.circle","本机记录",error){overlay = .link}.slab()}
+                        if wide && hasTrend {
+                            HStack(alignment:.top,spacing:14){
+                                trend.frame(maxWidth:.infinity)
+                                homeActions.frame(maxWidth:.infinity)
+                            }
+                        } else {
+                            homeActions
+                            if hasTrend {trend}
                         }
-                    } else {
-                        homeActions
-                        trend
-                    }
-                }.padding(.horizontal,inset).padding(.bottom,24)
-            }.frame(width:width)
+                    }.padding(.horizontal,inset).padding(.top,12).padding(.bottom,24)
+                }.frame(width:width)
+            }
         }.scrollIndicators(.hidden)
         .refreshable {await store.refreshOwner()}
         .scrollClipDisabled()
         .frame(width:width,height:height)
+        // Allow the scene to extend under the status area and the side tab bar.
+        .mask { Rectangle().padding([.horizontal,.top],-100).padding(.bottom,-10) }
     }
 
     private func quickLinks(compact:Bool)->some View {
         func quick(_ icon:String,_ title:String,_ action:@escaping ()->Void)->some View {
             Button(action:action){
-                let layout=compact ? AnyLayout(VStackLayout(spacing:4)):AnyLayout(HStackLayout(spacing:6))
+                let layout=compact && typeSize == .xLarge ? AnyLayout(VStackLayout(spacing:4)):AnyLayout(HStackLayout(spacing:7))
                 layout {
-                    Image(systemName:icon).font(.system(size:16,weight:.medium))
-                    Text(title).font(compact ? .caption.weight(.medium):.subheadline.weight(.medium))
-                }.lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(ink)
-                    .frame(maxWidth:.infinity,minHeight:compact ? 56:46).liquid()
+                    Image(systemName:icon).font(.system(size:17,weight:.medium)).foregroundStyle(.tint)
+                    Text(title).font(.subheadline.weight(.medium))
+                }.lineLimit(typeSize.isAccessibilitySize ? 2:1).minimumScaleFactor(0.78)
+                    .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
-        return HStack(spacing:compact ? 6:9){
-            quick("car.side","车况"){readings()}
-            quick("chart.xyaxis.line","能耗"){store.section = .energy;jump(.history)}
+        let layout=typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing:4)):AnyLayout(HStackLayout(spacing:2))
+        return layout {
+            quick("car.side","车况"){readings()}.accessibilityIdentifier("garage.telemetry")
+            quick("chart.xyaxis.line","能耗"){store.section = .energy;jump(.history)}.accessibilityIdentifier("garage.energy")
             if store.automaticChecks {
-                quick("mappin.and.ellipse","位置"){map(stations:false)}
-            } else {quick("arrow.triangle.2.circlepath","同步"){overlay = .link}}
-            quick("ev.charger.fill","充电站"){map(stations:true)}
-            quick("parkingsign","停车"){tool("parking")}
-        }
+                quick("mappin.and.ellipse","位置"){map(stations:false)}.accessibilityIdentifier("garage.location")
+            }
+            quick("ev.charger.fill","充电站"){map(stations:true)}.accessibilityIdentifier("garage.stations")
+        }.padding(.horizontal,6)
     }
-    private func instruments(wide:Bool)->some View {
-        Button{overlay = .model}label:{
-            let layout = wide ? AnyLayout(HStackLayout(spacing:14)) : AnyLayout(VStackLayout(spacing:13))
-            layout {
-                HStack(alignment:.firstTextBaseline,spacing:0){
-                    metric("预留后估算",distance.map(String.init) ?? "—","km",blue)
-                    metric("到达预留","\(reserve.formatted(.number.precision(.fractionLength(0...2))))","%",.primary)
-                    TimelineView(.periodic(from:.now,by:60)) { tick in
-                        let month=store.monthlyDistance(at:tick.date)
-                        metric(month.partial && month.km != nil ? "本月已记录":"本月里程",
-                               month.km.map{$0.formatted(.number.precision(.fractionLength(0...1)))} ?? "—","km",.primary)
-                    }
+    private func overview(compact:Bool,links:Bool=true) -> some View {
+        VStack(spacing:10) {
+            TimelineView(.everyMinute) { _ in
+                let month=store.monthlyDistance(at:Date())
+                if distance == nil && (month.km == nil || (month.partial && month.km == 0)) {
+                    Button {overlay = .model} label:{
+                        HStack {
+                            Text(car == nil ? "等待车辆上报":"行程积累中").foregroundStyle(.secondary)
+                            Spacer(minLength:6)
+                            Text("续航设置")
+                            Image(systemName:"chevron.right").font(.caption.bold())
+                        }.font(.subheadline).frame(minHeight:44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("garage.range")
+                } else {
+                    let layout=typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:14)):AnyLayout(HStackLayout(spacing:16))
+                    layout {
+                        Button {overlay = .model} label:{
+                            metric(store.stale && car != nil ? "上次估算":"可用续航",distance.map(String.init),hint:"预留"+reserve.formatted(.number.precision(.fractionLength(0...2)))+"%",
+                                   empty:car == nil ? "待上报":"样本不足",tint:.tint)
+                        }.accessibilityIdentifier("garage.range")
+                            .accessibilityHint("调整到达预留，查看估算依据")
+                        if !typeSize.isAccessibilitySize {
+                            Rectangle().fill(.secondary.opacity(0.22)).frame(width:1,height:38)
+                        }
+                        Button {store.section = .energy;jump(.history)} label:{
+                            metric(month.partial && month.km != nil ? "本月已记录":"本月里程",
+                                   month.km.map{$0.formatted(.number.precision(.fractionLength(0...1)))},
+                                   empty:"待记录",tint:.primary)
+                        }.accessibilityIdentifier("garage.month").accessibilityHint("查看能耗与行程")
+                    }.buttonStyle(.plain)
                 }
-                HStack {
-                    if !wide {Image(systemName:"road.lanes").font(.caption.weight(.semibold))}
-                    Text(store.basis).font(.caption.weight(.medium)).lineLimit(2).minimumScaleFactor(0.8)
-                    if !wide {Spacer()}
-                    Image(systemName:"info.circle").font(.footnote)
-                }.foregroundStyle(.secondary).frame(maxWidth:wide ? 145:.infinity)
-            }.padding(.horizontal,17).padding(.vertical,wide ? 12:14)
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:25))
-                .overlay{RoundedRectangle(cornerRadius:25).stroke(.white.opacity(light ? 0.7:0.12),lineWidth:0.7)}
-        }.buttonStyle(.plain)
+            }.padding(.horizontal,16)
+            if links {
+                Divider().padding(.horizontal,14)
+                quickLinks(compact:compact)
+            }
+        }
+        .padding(.top,14).padding(.bottom,links ? 10:14)
+        .background(.regularMaterial,in:RoundedRectangle(cornerRadius:24,style:.continuous))
     }
-    private func metric(_ title:String,_ value:String,_ unit:String,_ color:Color)->some View{
+
+    private func metric(_ title:String,_ number:String?,hint:String?=nil,empty:String,tint:some ShapeStyle)->some View {
         VStack(alignment:.leading,spacing:4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            HStack(alignment:.firstTextBaseline,spacing:3) {
-                Text(value).numberStyle(22,.semibold).foregroundStyle(color)
-                Text(unit).font(.caption2).foregroundStyle(.secondary)
-            }.lineLimit(1).minimumScaleFactor(0.65)
-        }.frame(maxWidth:.infinity,alignment:.leading)
+            HStack(spacing:5) {
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.78))
+                if let hint {Text(hint).font(.caption2)}
+                Image(systemName:"chevron.right").font(.system(size:9,weight:.semibold))
+            }.foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2:1).minimumScaleFactor(0.78)
+            if let number {
+                HStack(alignment:.firstTextBaseline,spacing:4) {
+                    Text(number).numberStyle(25,.semibold).foregroundStyle(tint)
+                    Text("km").font(.system(size:13,weight:.medium)).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(empty).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).frame(minHeight:30)
+            }
+        }.frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
+            .contentShape(Rectangle()).accessibilityElement(children:.combine)
+    }
+
+    private var hasTrend:Bool {
+        guard let latest=store.journey.points.last else {return false}
+        return store.journey.points.suffix(36).contains{$0.soc != latest.soc}
     }
     private var trend:some View {
         let rows=Array(store.journey.points.suffix(36))
@@ -707,9 +782,12 @@ struct Cockpit: View {
     }
     private var homeActions:some View {
         VStack(spacing:2){
+            action("parkingsign.circle","停车计时",compact:true){tool("parking")}
+                .accessibilityIdentifier("garage.parking")
+            Divider()
             action("cloud.sun","场景试算",compact:true){sceneKM=km>0 ? km*(round ? 2:1):30;showScenes=true}
             Divider()
-            action("calendar","我的用车规律",compact:true){store.section = .usage;jump(.history)}
+            action("calendar","用车规律",compact:true){store.section = .usage;jump(.history)}
             Divider()
             action("sun.max","出发简报",compact:true){tool("brief")}
         }.padding(.horizontal,17).padding(.vertical,6).background(surface,in:RoundedRectangle(cornerRadius:24))
@@ -718,7 +796,7 @@ struct Cockpit: View {
     private func action(_ icon:String,_ title:String,_ note:String="",compact:Bool=false,_ act:@escaping ()->Void)->some View {
         Button(action:act){
             HStack(spacing:14){
-                Image(systemName:icon).frame(width:24).font(.system(size:19,weight:.medium)).foregroundStyle(blue)
+                Image(systemName:icon).frame(width:24).font(.system(size:19,weight:.medium)).foregroundStyle(.tint)
                 VStack(alignment:.leading,spacing:3){
                     Text(title).font(.body.weight(.medium))
                     if !note.isEmpty{Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
@@ -732,20 +810,20 @@ struct Cockpit: View {
         if side != .trailing {
             VStack(spacing:3){
                 if store.isDemo {
-                    action("car.side","车况演示","胎压和舱温为模拟数据"){showTelemetry=true}
+                    action("car.side","车况演示"){showTelemetry=true}
                 } else {
-                    action("car.side","车况中心","查看上报时间、胎压和舱温"){readings()}
+                    action("car.side","车况中心"){readings()}
                 }
-                action("square.and.arrow.down","导入历史","月报、行程与文件"){reports()}
-                action("fan.fill","车辆控制","App 内核对与系统快捷指令"){showControls=true}
+                action("square.and.arrow.down","导入历史"){reports()}
+                action("fan.fill","车辆控制"){showControls=true}
                     .accessibilityIdentifier("more.controls")
                 action("arrow.triangle.2.circlepath","自动同步",store.isDemo ? "连接我的车":store.syncHint){overlay = .link}
-                action("photo.on.rectangle","爱车封面","在手机上选取照片"){overlay = .appearance}
-                action("waveform.path.ecg","个人续航",store.basis){overlay = .model}
+                action("photo.on.rectangle","爱车封面"){overlay = .appearance}
+                action("waveform.path.ecg","个人续航"){overlay = .model}
                 separator
                 if store.automaticChecks {
                     action("mappin.and.ellipse","车辆位置","本次使用地图"){map(stations:false)}
-                    action("ev.charger.fill","附近充电站","查站、路线与补能试算"){map(stations:true)}
+                    action("ev.charger.fill","附近充电站"){map(stations:true)}
                 }
                 action("bolt.circle","充电站对比"){tool("stations")}
                 action("parkingsign.circle","停车计时"){tool("parking")}
@@ -770,7 +848,7 @@ struct Cockpit: View {
         NavigationStack {
             Group {
                 if item == .link {
-                    VehicleSettings(store:store){ first in
+                    VehicleSettings(store:store,connectedNote:$connectedNote){ first in
                         if first {energyMonth="";km=0;round=false;reserve=15;forecastKM=100;forecastDays=1}
                         overlay=nil
                     }
@@ -800,6 +878,11 @@ struct Cockpit: View {
                         } footer:{ Text("仅在本机显示，不会随工具备份导出。") }
                     }
                 } else {
+                    Section {
+                        ArrivalReserve(reserve:$reserve)
+                    } footer:{
+                        Text("可用续航按保留这部分电量估算，不会更改车辆充电设置。")
+                    }
                     Section(store.basis){
                         if let rate=store.rate {
                             LabeledContent("每下降 1% 可行驶",value:String(format:"%.2f km",rate))
@@ -817,7 +900,13 @@ struct Cockpit: View {
                         }
                     }
                     Section {
-                        Text("连续行驶至少 20 km、电量下降至少 10 个百分点，按合格区间总里程除以总降幅。两次里程增长相隔超过 10 分钟、停车掉电达到 2 个百分点或电量回升时分段。途中补过电可在历史中排除。没有有效样本时，月报按标称 \(store.capacityText) kWh 折算。实际续航受天气、路况和用车习惯影响。")
+                        DuoMonthCard(store:store,now:Date()){overlay=nil;store.section = .energy;jump(.history)}
+                            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    }
+                    Section {
+                        DisclosureGroup("续航怎么算？") {
+                            Text("连续行驶至少 20 km、电量下降至少 10 个百分点，按合格区间总里程除以总降幅。两次里程增长相隔超过 10 分钟、停车掉电达到 2 个百分点或电量回升时分段。途中补过电可在历史中排除。没有有效样本时，月报按标称 \(store.capacityText) kWh 折算。实际续航受天气、路况和用车习惯影响。")
+                        }
                         Button("能耗模型"){overlay=nil;store.section = .energy;jump(.history)}
                         Button("查看行驶历史"){overlay=nil;store.section = .rides;jump(.history)}
                         if !store.isDemo {Button("手动校准与实测"){overlay=nil;tool("range")}}
@@ -844,7 +933,9 @@ struct Cockpit: View {
 
 private struct VehicleSettings:View {
     @ObservedObject var store:DriveStore
+    @Binding var connectedNote:String?
     let saved:(Bool)->Void
+    @State private var challenge:Date?
     @State private var name=""
     @State private var kWh=""
     @State private var code=""
@@ -859,50 +950,55 @@ private struct VehicleSettings:View {
 
     var body:some View {
         List {
-            if !store.hasPair && !store.phoneLinked && store.phoneAvailable {
-                Section {
-                    Picker("采集方式",selection:$phone){
-                        Text("手机直连").tag(true)
-                        Text("Mac 同步").tag(false)
-                    }.pickerStyle(.segmented).disabled(store.syncing)
-                } footer: {
-                    if store.automatic {
-                        Text("两种方式各自保留自动记录和复盘，共用月报、账本和车控关联。请始终选择同一辆车。")
-                    } else if phone {
-                        Text("用这台 iPhone 读取车况，无需电脑在线。后台更新时间由 iOS 安排。")
+            if challenge == nil && store.phoneChoices.isEmpty {
+                if !store.hasPair && !store.phoneLinked && store.phoneAvailable {
+                    Section {
+                        Picker("采集方式",selection:$phone){
+                            Text("手机直连").tag(true)
+                            Text("Mac 同步").tag(false)
+                        }.pickerStyle(.segmented).disabled(store.syncing)
+                    } footer: {
+                        if store.automatic {
+                            Text("两种方式各自保留自动记录和复盘，共用月报、账本和车控关联。请始终选择同一辆车。")
+                        } else if phone {
+                            Text("用这台 iPhone 读取车况，无需电脑在线。后台更新时间由 iOS 安排。")
+                        }
                     }
                 }
-            }
-            if !usesPhone && !store.hasPair {
+                if !usesPhone && !store.hasPair {
+                    Section {
+                        Label("车况由自己的 Mac 采集",systemImage:"macbook.and.iphone").font(.headline)
+                        Text("先在 Mac 上运行下载包里的「Collector → 车主手记.command」。用已获授权的分享副账号登录，Mac 会把加密快照写到个人 iCloud 云盘。")
+                        Text("两台设备需要登录同一 Apple 账户。车主自制，接入未经极氪官方授权，可能导致同号掉线或受限。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Section {
-                    Label("车况由自己的 Mac 采集",systemImage:"macbook.and.iphone").font(.headline)
-                    Text("先在 Mac 上运行下载包里的「Collector → 车主手记.command」。用已获授权的分享副账号登录，Mac 会把加密快照写到个人 iCloud 云盘。")
-                    Text("两台设备需要登录同一 Apple 账户。车主自制，接入未经极氪官方授权，可能导致同号掉线或受限。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    LabeledContent("车型") {
+                        TextField("例如 001、7X",text:$name)
+                            .multilineTextAlignment(.trailing).autocorrectionDisabled()
+                    }
+                    HStack {
+                        Text("标称电池容量")
+                        TextField("按本车配置填写",text:$kWh).multilineTextAlignment(.trailing).keyboardType(.decimalPad)
+                        Text("kWh").foregroundStyle(.secondary)
+                    }
+                    if spec==nil && !name.isEmpty && !kWh.isEmpty {
+                        Text("车型最多 16 个字符，容量 10–250 kWh，最多两位小数。").font(.footnote).foregroundStyle(.orange)
+                    }
+                    if !store.isDemo,let spec,spec != store.vehicle {
+                        Button("保存车辆信息"){store.saveVehicle(spec);saved(false)}
+                    }
+                } header: {Text("我的纯电车")} footer:{
+                    Text("按实际配置填写。名称仅用于显示，不会切换车辆或快捷指令的目标。只连接与已有记录相同的车。")
                 }
+                .disabled(store.syncing)
             }
-            Section {
-                LabeledContent("车型") {
-                    TextField("例如 001、7X",text:$name)
-                        .multilineTextAlignment(.trailing).autocorrectionDisabled()
-                }
-                HStack {
-                    Text("标称电池容量")
-                    TextField("按本车配置填写",text:$kWh).multilineTextAlignment(.trailing).keyboardType(.decimalPad)
-                    Text("kWh").foregroundStyle(.secondary)
-                }
-                if spec==nil && !name.isEmpty && !kWh.isEmpty {
-                    Text("车型最多 16 个字符，容量 10–250 kWh，最多两位小数。").font(.footnote).foregroundStyle(.orange)
-                }
-                if !store.isDemo,let spec,spec != store.vehicle {
-                    Button("保存车辆信息"){store.saveVehicle(spec);saved(false)}
-                }
-            } header: {Text("我的纯电车")} footer:{
-                Text("按实际配置填写。名称仅用于显示，不会切换车辆或快捷指令的目标。只连接与已有记录相同的车。")
-            }
-            .disabled(store.syncing)
             if usesPhone {
-                PhoneSetup(store:store,spec:spec,saved:saved)
+                PhoneSetup(store:store,spec:spec,expiresAt:$challenge){first in
+                    connectedNote=store.stale ? "已连接 · 上报较早":"已连接 · 已读取车况"
+                    saved(first)
+                }
             } else if store.hasPair {
                 if store.connected {
                     Section {
@@ -938,7 +1034,7 @@ private struct VehicleSettings:View {
                     Text("仅在 Mac 已删除旧绑定并重新创建时使用。会移除手机内自动采集的历史、区间选择与到达复盘。单纯更换配对码无需清除。")
                 }
             }
-            if let error=store.syncError ?? store.lastError, !(store.phoneLinked && store.syncError != nil) {
+            if let error=store.syncError ?? store.lastError, !usesPhone || (store.phoneLinked && store.syncError == nil && store.phoneChoices.isEmpty) {
                 Section {Text(error).foregroundStyle(.orange)}
             }
         }

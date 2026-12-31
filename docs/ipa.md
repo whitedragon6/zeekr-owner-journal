@@ -1,8 +1,10 @@
 # 极氪车主手记 · iPhone 安装与续签
 
-**[下载 1.5.0 Beta 3（构建 11）的未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.3/ZeekrOwnerJournal-1.5.0-beta.3-unsigned.ipa)** · [版本与校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.3)
+**[下载 1.5.0 Beta 4（构建 12）未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa)** · [版本与校验文件](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.4) · [连接图解](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.4/phone-connect-guide.png)
 
-本版修正焕新 001 示意车左后侧的充电口、充电标记与点按位置，保留 [哨兵状态和开关](../README.md#哨兵模式)。仅用获授权的分享副账号，先停留在演示模式了解操作和风险。
+安装后按[手机直连](../README.md#手机直连)完成短信验证和选车。只有一辆时也要点「确认并连接」。收到有效车况并保存成功前，账号验证完成不代表车辆已连上。
+
+本版保留 [哨兵状态和开关](../README.md#哨兵模式)。仅用获授权的分享副账号，先停留在演示模式了解操作和风险。
 
 需要 iOS 17 或更高版本。**安装时需要自行签名**，请保留 `.ipa` 后缀。1.5.0 包含嵌入式框架，签名工具需要一并签署。手机直连在安装后使用，日常采集无需 Mac 在线。希望保留旧版的车友可[下载 1.2.0 未签名 IPA（仅 Mac 同步）](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.2.0/ZeekrOwnerJournal-1.2.0-unsigned.ipa)。
 
@@ -14,7 +16,7 @@
 
 **先看演示就够了。** 新装后可以查看模拟车况，不用登录极氪。1.5.0 可在手机上[直接登录副账号](../README.md#手机直连)。旧版或选择 Mac 模式时，需[在自己的 Mac 上运行同步助手](../Collector/README.md)并开启 iCloud 云盘。
 
-1.5.0 Beta 3 安装包为 `ZeekrOwnerJournal-1.5.0-beta.3-unsigned.ipa`，共 61,201,599 字节。重新签名前的 SHA-256 为 `3847e910fba654fcf4ed08905cc3a4a705183aa9b4533231e1cf779c6a3e7cc0`。本版已做本地临时签名检查，尚未通过第三方签名工具实机安装验证。
+1.5.0 Beta 4 安装包为 `ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa`，共 61,264,082 字节。重新签名前的 SHA-256 为 `2107e57847979e2e4e9a5e0f73b01d04fe0e7e87396aa04a02be7e6f0bb845f1`。本版已做本地临时签名检查，尚未通过第三方签名工具实机安装验证。
 
 ## 开始前
 
@@ -24,20 +26,20 @@
 - **升级前别删旧版。** 沿用原账户、安装工具和应用标识。切换签名可能出现第二个图标或丢失原配对。「更多 → 备份与恢复」只覆盖部分数据，不含自动车况、配对信息、原生月报、导入行程和座驾照片。备份文件未加密，请保存在自己控制的地方。
 
 <details>
-<summary>核对 1.5.0 Beta 3 试用包的 SHA-256</summary>
+<summary>核对 1.5.0 Beta 4 试用包的 SHA-256</summary>
 
 在下载目录执行对应命令，结果应与上方校验值一致，大小写可忽略。只校验重新签名前的原包。
 
 Mac 终端
 
 ```sh
-shasum -a 256 ZeekrOwnerJournal-1.5.0-beta.3-unsigned.ipa
+shasum -a 256 ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa
 ```
 
 Windows PowerShell
 
 ```powershell
-Get-FileHash .\ZeekrOwnerJournal-1.5.0-beta.3-unsigned.ipa -Algorithm SHA256
+Get-FileHash .\ZeekrOwnerJournal-1.5.0-beta.4-unsigned.ipa -Algorithm SHA256
 ```
 
 </details>
