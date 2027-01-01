@@ -39,6 +39,7 @@ struct Cockpit: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var connectedNote:String?
     @State private var showControls=false
+    @State private var toolsExpanded=false
     @State private var showCommute=false
     @AppStorage("commute.open.v1") private var commuteOpen=0.0
     @State private var showPosition=false
@@ -79,7 +80,6 @@ struct Cockpit: View {
     private var distance:Int? {store.estimate(reserve:reserve)}
     private var light:Bool { scheme == .light }
     private var blue:Color {light ? Color(red:0,green:0.36,blue:0.78):Color(red:0.43,green:0.79,blue:1)}
-    private var sky:Color {light ? Color(red:0.74,green:0.855,blue:0.98) : Color(red:0.068,green:0.128,blue:0.242)}
     private func jump(_ page:Deck) {
         if store.toolPage != nil {store.closeTool()}
         store.tab=page
@@ -230,8 +230,6 @@ struct Cockpit: View {
                     if store.toolPage != nil,store.toolTab==page,let browser=store.toolsView {
                         embedded(page,browser:browser)
                     } else if page == .home {
-                        LinearGradient(colors:[sky,base],startPoint:.top,endPoint:.bottom)
-                            .ignoresSafeArea()
                         garage(width:w,height:h,wide:columns)
                     } else if columns {
                         HStack(spacing:0){
@@ -269,19 +267,7 @@ struct Cockpit: View {
         }
     }
     private var readout:some View {
-        HStack(alignment:.center,spacing:16){
-            HStack(alignment:.firstTextBaseline,spacing:5){
-                Text(car?.range.map{String(Int($0.rounded()))} ?? "—").numberStyle(45,.medium)
-                Text("km 表显").font(.system(size:13,weight:.medium))
-            }
-            VStack(alignment:.trailing,spacing:5){
-                Text(car?.batteryText ?? "—").numberStyle(23,.semibold)
-                if let soc=car?.soc {
-                    ProgressView(value:min(1,max(0,soc/100))).tint(night ? .mint:.teal)
-                        .frame(width:77)
-                }
-            }.accessibilityLabel("剩余电量").accessibilityValue(car?.batteryText ?? "未提供")
-        }.lineLimit(1).minimumScaleFactor(0.76)
+        GarageReadout(car:car,dark:night,compact:true)
     }
     private var sceneTools:some View {
         HStack(spacing:0) {
@@ -311,16 +297,16 @@ struct Cockpit: View {
             }label:{
                 Image(systemName:"car.side").frame(width:44,height:44).contentShape(Rectangle())
             }.menuIndicator(.hidden).accessibilityLabel("选择车辆部位").accessibilityIdentifier("duo.parts")
-        }.font(.system(size:17,weight:.medium)).padding(.horizontal,4).duoCapsule()
+        }.font(.system(size:17,weight:.medium)).padding(.horizontal,4)
     }
     private func cockpitStage(_ geo:GeometryProxy,height:CGFloat,left:CGFloat,desk:Bool)->some View {
         let width=geo.size.width
         let inset=geo.safeAreaInsets
         let center=(width+left)/2
         let full=CGSize(width:width+inset.leading+inset.trailing,height:height+inset.top+(desk ? 0:inset.bottom))
-        let carWidth=desk ? min(width*0.63,(height-100)*2.1):min((width-left)*0.83,height*0.76)
+        let carWidth=desk ? min(width*0.63,(height-100)*2.1):min((width-left)*0.79,height*0.72)
         return DuoStage(store:store,background:backdrop,size:full,
-                        centerX:center+inset.leading,floorY:height-(desk ? 26:153)+inset.top,
+                        centerX:center+inset.leading,floorY:height-(desk ? 26:144)+inset.top,
                         carWidth:max(160,carWidth),selected:selected,inspect:inspect)
             .frame(width:width,height:height,alignment:.topLeading)
             .offset(x:-inset.leading,y:-inset.top)
@@ -380,13 +366,25 @@ struct Cockpit: View {
         }
     }
     private func homeSummary(_ s:DuoSignals,desk:Bool)->some View {
-        VStack(alignment:.leading,spacing:desk ? 12:16) {
+        VStack(alignment:.leading,spacing:12) {
             signalCards(s)
             vehicleState(s)
-            overview(compact:true,links:!desk)
-            SentryBar(store:store,relay:relay,compact:true)
-            commuteEntry
-            homeActions
+            VStack(spacing:0) {
+                overview(compact:true,links:!desk)
+                Divider().padding(.horizontal,16)
+                SentryBar(store:store,relay:relay,compact:true,embedded:true)
+            }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:24,style:.continuous))
+            VStack(spacing:0) {
+                CommuteEntry(store:store,inline:true) {showCommute=true}
+                Divider().padding(.horizontal,16)
+                DisclosureGroup(isExpanded:$toolsExpanded) {
+                    tools
+                } label:{
+                    Label("用车工具",systemImage:"square.grid.2x2")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                }.padding(.horizontal,17).padding(.vertical,3)
+            }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:24,style:.continuous))
             if hasTrend {trend}
         }
     }
@@ -426,19 +424,19 @@ struct Cockpit: View {
             cockpitStage(geo,height:height,left:left,desk:false)
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:12) {
-                    VStack(alignment:.leading,spacing:3) {
-                        sceneTitle
+                    VStack(alignment:.leading,spacing:0) {
+                        sceneTitle.frame(minHeight:44)
                         reportButton
                     }.foregroundStyle(sceneInk).padding(.leading,8)
-                    panel(page,width:left-inset-6,height:max(240,height-116))
+                    panel(page,width:left-inset-6,height:max(220,height-128))
                         .environment(\.colorScheme,night && page == .home ? .dark:scheme)
                         .tint(night && page == .home ? Color.mint:blue)
                     Spacer(minLength:0)
-                }.padding(.leading,inset).padding(.trailing,6).padding(.top,19)
+                }.padding(.leading,inset).padding(.trailing,6).padding(.top,10)
                     .frame(width:left,height:height,alignment:.topLeading)
                 VStack(spacing:10) {
                     readout.foregroundStyle(sceneInk).frame(maxWidth:.infinity,alignment:.trailing)
-                    sceneTools.frame(maxWidth:.infinity,alignment:.trailing)
+                    sceneTools.duoCapsule().frame(maxWidth:.infinity,alignment:.trailing)
                         .environment(\.colorScheme,night ? .dark:scheme).tint(sceneInk)
                     Spacer(minLength:0)
                     floatingControls.environment(\.colorScheme,night ? .dark:scheme)
@@ -466,7 +464,7 @@ struct Cockpit: View {
             VStack(spacing:8) {
                 floatingControls.padding(.horizontal,14)
                 HStack {
-                    sceneTools
+                    sceneTools.buttonStyle(.plain)
                     Spacer()
                     if page == .home {
                         if store.automaticChecks {
@@ -601,7 +599,7 @@ struct Cockpit: View {
         .frame(width:max(1,width),height:max(1,height))
     }
     private func garage(width:CGFloat,height:CGFloat,wide:Bool)->some View {
-        let inset:CGFloat=wide ? 20:15
+        let inset:CGFloat=wide ? 22:16
         return ScrollView {
             TimelineView(.periodic(from:.now,by:20)) { tick in
                 let signals=DuoSignals(store:store,now:tick.date)
@@ -612,19 +610,29 @@ struct Cockpit: View {
                             appearance:{overlay = .appearance},sync:{overlay = .link},inspect:readings,selected:selected,inspectPart:inspect,connectedNote:connectedNote)
                         VStack(spacing:12) {
                             if !store.isDemo && (!store.connected || store.syncError != nil) {
-                                action("exclamationmark.circle","自动同步",store.syncHint){overlay = .link}.slab()
+                                Button {overlay = .link} label:{
+                                    HStack(spacing:10) {
+                                        Image(systemName:"exclamationmark.circle").foregroundStyle(.orange)
+                                        Text(store.syncHint).font(.footnote.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+                                        Spacer(minLength:0)
+                                        Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                                    }.padding(.horizontal,14).frame(minHeight:48).contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityHint("查看自动同步与连接设置")
+                                    .background(surface,in:RoundedRectangle(cornerRadius:18))
                             }
                             signalCards(signals)
                             vehicleState(signals)
                             HomeControls(relay:relay,store:store){showControls=true}
                             if priority {
                                 quickLinks(compact:width<530).padding(.vertical,6)
-                                    .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
-                            } else {overview(compact:width<530)}
+                            } else {
+                                overview(compact:width<530)
+                                    .background(surface,in:RoundedRectangle(cornerRadius:26,style:.continuous))
+                            }
                         }.padding(.horizontal,inset)
                     }.frame(minHeight:height,alignment:.top)
                     VStack(spacing:12) {
-                        if priority {overview(compact:width<530,links:false)}
+                        if priority {overview(compact:width<530,links:false).background(surface,in:RoundedRectangle(cornerRadius:24))}
                         commuteEntry
                         if store.pendingShot && !store.automatic {action("doc.viewfinder","核对快捷指令截图","在本机确认读数"){tool("home")}.slab()}
                         if let error=store.lastError {action("exclamationmark.circle","本机记录",error){overlay = .link}.slab()}
@@ -649,24 +657,25 @@ struct Cockpit: View {
     }
 
     private func quickLinks(compact:Bool)->some View {
-        func quick(_ icon:String,_ title:String,_ action:@escaping ()->Void)->some View {
+        func quick(_ icon:String,_ title:String,_ color:Color,_ action:@escaping ()->Void)->some View {
             Button(action:action){
-                let layout=compact && typeSize == .xLarge ? AnyLayout(VStackLayout(spacing:4)):AnyLayout(HStackLayout(spacing:7))
+                let layout=compact && typeSize < .xxLarge ? AnyLayout(VStackLayout(spacing:5)):AnyLayout(HStackLayout(spacing:7))
                 layout {
-                    Image(systemName:icon).font(.system(size:17,weight:.medium)).foregroundStyle(.tint)
-                    Text(title).font(.subheadline.weight(.medium))
-                }.lineLimit(typeSize.isAccessibilitySize ? 2:1).minimumScaleFactor(0.78)
+                    Image(systemName:icon).font(.system(size:18,weight:.semibold)).frame(height:22)
+                        .foregroundStyle(color)
+                    Text(title).font(compact && typeSize < .xxLarge ? .caption.weight(.medium):.subheadline.weight(.medium))
+                }.lineLimit(typeSize.isAccessibilitySize ? 2:1).minimumScaleFactor(0.8)
                     .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
         let layout=typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing:4)):AnyLayout(HStackLayout(spacing:2))
         return layout {
-            quick("car.side","车况"){readings()}.accessibilityIdentifier("garage.telemetry")
-            quick("chart.xyaxis.line","能耗"){store.section = .energy;jump(.history)}.accessibilityIdentifier("garage.energy")
+            quick("car.side.fill","车况",.blue){readings()}.accessibilityIdentifier("garage.telemetry")
+            quick("chart.bar.fill","能耗",.indigo){store.section = .energy;jump(.history)}.accessibilityIdentifier("garage.energy")
             if store.automaticChecks {
-                quick("mappin.and.ellipse","位置"){map(stations:false)}.accessibilityIdentifier("garage.location")
+                quick("location.fill","位置",.orange){map(stations:false)}.accessibilityIdentifier("garage.location")
             }
-            quick("ev.charger.fill","充电站"){map(stations:true)}.accessibilityIdentifier("garage.stations")
+            quick("ev.charger.fill","充电站",energy){map(stations:true)}.accessibilityIdentifier("garage.stations")
         }.padding(.horizontal,6)
     }
     private func overview(compact:Bool,links:Bool=true) -> some View {
@@ -676,9 +685,9 @@ struct Cockpit: View {
                 if distance == nil && (month.km == nil || (month.partial && month.km == 0)) {
                     Button {overlay = .model} label:{
                         HStack {
-                            Text(car == nil ? "等待车辆上报":"行程积累中").foregroundStyle(.secondary)
+                            Label("续航设置",systemImage:"road.lanes")
                             Spacer(minLength:6)
-                            Text("续航设置")
+                            Text(car == nil ? "等待车辆上报":"行程积累中").font(.caption).foregroundStyle(.primary.opacity(0.68))
                             Image(systemName:"chevron.right").font(.caption.bold())
                         }.font(.subheadline).frame(minHeight:44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("garage.range")
@@ -706,20 +715,19 @@ struct Cockpit: View {
                 quickLinks(compact:compact)
             }
         }
-        .padding(.top,14).padding(.bottom,links ? 10:14)
-        .background(.regularMaterial,in:RoundedRectangle(cornerRadius:24,style:.continuous))
+        .padding(.top,12).padding(.bottom,links ? 12:10)
     }
 
     private func metric(_ title:String,_ number:String?,hint:String?=nil,empty:String,tint:some ShapeStyle)->some View {
         VStack(alignment:.leading,spacing:4) {
             HStack(spacing:5) {
-                Text(title).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.78))
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(.primary)
                 if let hint {Text(hint).font(.caption2)}
                 Image(systemName:"chevron.right").font(.system(size:9,weight:.semibold))
             }.foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2:1).minimumScaleFactor(0.78)
             if let number {
                 HStack(alignment:.firstTextBaseline,spacing:4) {
-                    Text(number).numberStyle(25,.semibold).foregroundStyle(tint)
+                    Text(number).numberStyle(27,.semibold).foregroundStyle(tint)
                     Text("km").font(.system(size:13,weight:.medium)).foregroundStyle(.secondary)
                 }
             } else {
@@ -781,6 +789,9 @@ struct Cockpit: View {
         CommuteEntry(store:store) {showCommute=true}
     }
     private var homeActions:some View {
+        tools.padding(.horizontal,17).padding(.vertical,6).background(surface,in:RoundedRectangle(cornerRadius:24))
+    }
+    private var tools:some View {
         VStack(spacing:2){
             action("parkingsign.circle","停车计时",compact:true){tool("parking")}
                 .accessibilityIdentifier("garage.parking")
@@ -790,7 +801,7 @@ struct Cockpit: View {
             action("calendar","用车规律",compact:true){store.section = .usage;jump(.history)}
             Divider()
             action("sun.max","出发简报",compact:true){tool("brief")}
-        }.padding(.horizontal,17).padding(.vertical,6).background(surface,in:RoundedRectangle(cornerRadius:24))
+        }
     }
     private var separator:some View { Divider() }
     private func action(_ icon:String,_ title:String,_ note:String="",compact:Bool=false,_ act:@escaping ()->Void)->some View {

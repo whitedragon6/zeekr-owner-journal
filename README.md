@@ -1,12 +1,14 @@
-# 极氪车主手记 · 1.5.0 Beta 5
+# 极氪车主手记 · 1.5.0 Beta 6
 
-**构建 13 调整了 App 内车控的默认设置。** 新装或从 Beta 4 及更早版本升级后，「车控前验证身份」默认关闭。手机已解锁时，拿到手机的人也能确认提交解锁等指令。想保留逐次验证，请到「座驾 → 全部车控 → App 内」打开[车控前验证身份](#app-内车控)。
+**构建 14 更新了「座驾」首页。** 车图下方更换背景、切换视角和全屏赏车的图标去掉了底框。仍可点按箭头或左右滑动车模切换视角。电池图标按上报电量填充，车控确认页先显示操作后果，再核对车辆和驻车状态。
+
+**车控安全**　沿用 Beta 5 的设置。未设置过的「车控前验证身份」默认关闭。手机已解锁时，拿到手机的人也能确认提交解锁等指令。想保留逐次验证，请到「座驾 → 全部车控 → App 内」打开[车控前验证身份](#app-内车控)。
 
 车主自制的非官方 iPhone 用车助手。用自己的分享副账号连接车辆，直接在手机上查看车况与哨兵状态、估算短途用电、对比附近充电站。支持直板 iPhone 和 iPhone Duo，也保留原有的 Mac 与 iCloud 同步方式。
 
-[下载 Beta 5 未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.5/ZeekrOwnerJournal-1.5.0-beta.5-unsigned.ipa) · [安装与续签](docs/ipa.md) · [手机直连图解](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.5/phone-connect-guide.png) · [源码 ZIP](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.5/ZeekrOwnerJournal-1.5.0-beta.5-source.zip) · [SHA-256 校验](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.5/SHA256SUMS.txt) · [版本记录](https://github.com/whitedragon6/zeekr-owner-journal/releases)
+[下载 Beta 6 未签名 IPA](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.6/ZeekrOwnerJournal-1.5.0-beta.6-unsigned.ipa) · [安装与续签](docs/ipa.md) · [手机直连图解](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.6/phone-connect-guide.png) · [源码 ZIP](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.6/ZeekrOwnerJournal-1.5.0-beta.6-source.zip) · [SHA-256 校验](https://github.com/whitedragon6/zeekr-owner-journal/releases/download/v1.5.0-beta.6/SHA256SUMS.txt) · [版本记录](https://github.com/whitedragon6/zeekr-owner-journal/releases)
 
-> **试用前请看**　此版支持 App 内哨兵开关，操作可能真实影响车辆。使用了未经极氪官方授权或认证的社区接口，账号可能掉线、受限，功能也可能随接口变化失效。只想看界面可留在演示模式。可保留 [1.5.0 Beta 4](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.4)、[1.5.0 Beta 3](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.3)、[1.5.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.2)、[1.5.0 Beta 1](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)、[1.4.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.4.0-beta.2) 或 [1.2.0 稳定版](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.2.0)。
+> **试用前请看**　此版支持 App 内哨兵开关，操作可能真实影响车辆。使用了未经极氪官方授权或认证的社区接口，账号可能掉线、受限，功能也可能随接口变化失效。只想看界面可留在演示模式。可保留 [1.5.0 Beta 5](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.5)、[1.5.0 Beta 4](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.4)、[1.5.0 Beta 3](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.3)、[1.5.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.2)、[1.5.0 Beta 1](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.5.0-beta.1)、[1.4.0 Beta 2](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.4.0-beta.2) 或 [1.2.0 稳定版](https://github.com/whitedragon6/zeekr-owner-journal/releases/tag/v1.2.0)。
 
 <p align="center">
   <img src="docs/owner-home.png" width="35%" alt="Duo 合屏的座驾页与常用车控">
@@ -14,7 +16,7 @@
   <img src="docs/owner-commute.png" width="23.4%" alt="直板 iPhone 上选择出发时间、天气与短途里程">
 </p>
 
-以上为 Beta 1 的模拟器演示数据，新增入口见[哨兵模式](#哨兵模式)。新装后无需登录即可预览，演示模式和模拟器均不能发送直控指令。
+座驾和车控截图来自 Beta 6，通勤截图沿用 Beta 1。以上均为模拟器演示数据。哨兵入口见[哨兵模式](#哨兵模式)。新装后无需登录即可预览，演示模式和模拟器均不能发送直控指令。
 
 | 我想用 | 从这里开始 |
 | --- | --- |
@@ -245,7 +247,7 @@ Mac 每分钟检查是否到点，通常约 5 分钟采集一次，近期有里�
 - 演示温区取自 [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) 的上海市中心 ERA5 日均温，含经整理的 Copernicus Climate Change Service（C3S）再分析数据，按北京时间匹配并分档。天气数据按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 署名，提供方未为本应用背书。
 - 手机登录、读取、App 内车控与 Mac 采集基于社区项目 [zeekr-ha-integration 的固定版本](https://github.com/DmytroVA/zeekr-ha-integration/tree/2f24d0acca96f6ed942f6542d291e03115316ac3/custom_components/zeekr_cloud/api)，保留[上游 MIT 许可](Collector/LICENSE.zeekr-ha-integration.txt)。
 
-**验证范围**　构建 13 已通过无签名 iOS 设备目标编译、合成数据回归和临时试签。连接页面用模拟响应验证，未使用车友账号或实车。直控仅用离线模拟、界面与拦截测试，未发送实车指令。真机身份验证、真实副账号权限、车辆执行与回执、各车型兼容性、跨日后台调度、设备签名和跨设备 iCloud 仍需实测。嵌入运行库使用 [BeeWare Python 3.14](https://github.com/beeware/Python-Apple-support/releases/tag/3.14-b16) 和 BeeWare 提供的 iOS 依赖。cryptography 安装包标注为 47.0.0，运行时报告 47.0.0.dev1。程序包内附依赖许可。
+**验证范围**　构建 14 已通过无签名 iOS 设备目标编译、合成数据回归和临时试签。新版界面仅在模拟器中检查，尚未在真机上验证。连接页面用模拟响应验证，未使用车友账号或实车。直控仅用离线模拟、界面与拦截测试，未发送实车指令。真机身份验证、真实副账号权限、车辆执行与回执、各车型兼容性、跨日后台调度、设备签名和跨设备 iCloud 仍需实测。嵌入运行库使用 [BeeWare Python 3.14](https://github.com/beeware/Python-Apple-support/releases/tag/3.14-b16) 和 BeeWare 提供的 iOS 依赖。cryptography 安装包标注为 47.0.0，运行时报告 47.0.0.dev1。程序包内附依赖许可。
 
 ## 本地回归测试
 

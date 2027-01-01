@@ -51,6 +51,7 @@ enum CommuteNotices {
 
 struct CommuteEntry:View {
     @ObservedObject var store:DriveStore
+    var inline=false
     let open:()->Void
     @AppStorage("commute.km") private var km=8
     var body:some View {
@@ -63,14 +64,14 @@ struct CommuteEntry:View {
                     .font(.title3.weight(.medium)).foregroundStyle(tint)
                     .frame(width:38,height:38).background(tint.opacity(0.11),in:Circle())
                 VStack(alignment:.leading,spacing:3) {
-                    Text(high ? "短途通勤 · 用电偏高":"短途通勤").font(.headline)
+                    Text(high ? "短途通勤 · 用电偏高":"短途通勤").font(inline ? .subheadline.weight(.semibold):.headline)
                     Text(high ? "查看最近的电量变化":"单程 \(km) km · 暖车与续航")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:0)
                 Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
             }.padding(.horizontal,15).padding(.vertical,10)
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:22,style:.continuous))
+                .background { if !inline {RoundedRectangle(cornerRadius:22,style:.continuous).fill(Color(uiColor:.secondarySystemGroupedBackground))} }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("commute.open")
     }

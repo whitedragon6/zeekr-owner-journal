@@ -121,7 +121,7 @@ struct GarageStage:View {
         let limit:CGFloat = hatch ? min(w*0.91,max(140,h-(immersive ? 52:192)) / (rear ? 0.59:0.45)):fit
         if immersive {return min(fit,limit)}
         let sceneScale=GaragePlace.scale(place)
-        let lens:CGFloat=framing==1 ? 0.82 : (framing==2 ? 1/sceneScale:1)
+        let lens:CGFloat=framing==1 ? 0.82 : (framing==2 ? 1/sceneScale:0.93)
         return min(fit*sceneScale*lens,limit)
     }
     private var layerHeight:CGFloat {layerWidth*(side ? 836/1881:rear ? 0.5:2/3)}
@@ -266,8 +266,8 @@ struct GarageStage:View {
                 GarageAir(snow:climate.snow,pavement:floorY+skyInset)
             }
             if !immersive && layout==nil {
-                LinearGradient(stops:[.init(color:night ? Color.black.opacity(0.28):Color.white.opacity(0.54),location:0),
-                                      .init(color:night ? Color.black.opacity(0.23):Color.white.opacity(0.44),location:0.61),
+                LinearGradient(stops:[.init(color:night ? Color.black.opacity(0.34):Color.white.opacity(0.54),location:0),
+                                      .init(color:night ? Color.black.opacity(0.41):Color.white.opacity(0.48),location:0.62),
                                       .init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom)
                     .frame(width:w+bleed,height:min(h*0.52,186)+skyInset)
             }
@@ -379,6 +379,49 @@ struct DuoStage:View {
     }
 }
 
+struct GarageReadout:View {
+    let car:CarReading?
+    let dark:Bool
+    var compact=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body:some View {
+        HStack(spacing:compact ? 16:8) {
+            HStack(alignment:.center,spacing:7) {
+                Text(car?.range.map{String(Int($0.rounded()))} ?? "—")
+                    .font(.system(size:compact ? 44:57,weight:.semibold,design:.rounded))
+                    .tracking(-1.6).monospacedDigit()
+                VStack(alignment:.leading,spacing:0) {
+                    Text("表显").font(.system(size:11,weight:.medium))
+                    Text("km").font(.system(size:15,weight:.semibold,design:.rounded))
+                }
+            }.accessibilityElement(children:.ignore).accessibilityLabel("表显续航")
+                .accessibilityValue(car?.range.map{String(Int($0.rounded()))+" 公里"} ?? "未提供")
+            if !compact {Spacer(minLength:0)}
+            HStack(spacing:7) {
+                if let soc=car?.soc {
+                    let level=min(1,max(0,soc/100))
+                    let tint=soc<20 ? Color.orange : (dark ? Color.mint:Color(uiColor:.systemGreen))
+                    HStack(spacing:1) {
+                        ZStack(alignment:.leading) {
+                            RoundedRectangle(cornerRadius:4).strokeBorder(.primary.opacity(0.70),lineWidth:1.25)
+                            Rectangle().fill(tint).frame(width:23*level,height:10)
+                                .animation(reduced ? nil:.easeInOut(duration:0.3),value:level)
+                                .frame(width:23,alignment:.leading).clipShape(RoundedRectangle(cornerRadius:2))
+                                .padding(.leading,2.5)
+                        }.frame(width:28,height:15)
+                        Capsule().fill(.primary.opacity(0.7)).frame(width:2,height:6)
+                    }.accessibilityHidden(true)
+                }
+                Text(car?.batteryText ?? "—").font(.system(size:compact ? 23:26,weight:.semibold,design:.rounded))
+                    .monospacedDigit()
+            }.accessibilityElement(children:.ignore).accessibilityLabel("剩余电量")
+                .accessibilityValue(car?.batteryText ?? "未提供")
+        }.lineLimit(1).minimumScaleFactor(0.69)
+            .shadow(color:dark ? .black.opacity(0.70):.white.opacity(0.86),radius:3,y:1)
+    }
+}
+
 struct GarageHero:View {
     @ObservedObject var store:DriveStore
     @Binding var background:String
@@ -401,7 +444,10 @@ struct GarageHero:View {
     private var custom:Bool {store.photo != nil && (background=="photo" || background=="")}
     private var dark:Bool {custom || GaragePlace.isNight(resolved(.now))}
     private var ink:Color {dark ? .white:Color(red:0.055,green:0.105,blue:0.18)}
-    private var hero:CGFloat {max(330,min(width*0.43+178,max(350,height*0.71)))}
+    private var hero:CGFloat {
+        // Reserve room for the control surface and the two rows of driving data.
+        min(width*0.54+158,max(325,height-310)).rounded(.down)
+    }
     private var inset:CGFloat {width<370 ? 12:width<530 ? 17:24}
     private var animation:Animation? {reduce ? nil:.easeInOut(duration:0.25)}
 
@@ -426,7 +472,7 @@ struct GarageHero:View {
                     stage.id("\(angle).\(stage.place)").transition(.opacity)
                 }
             }.frame(width:width+(custom ? 0:100),height:hero+(custom ? 0:stage.skyInset),alignment:.leading)
-             .mask(LinearGradient(stops:[.init(color:.black,location:0.0),.init(color:.black,location:0.86),.init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
+             .mask(LinearGradient(stops:[.init(color:.black,location:0.0),.init(color:.black,location:0.93),.init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
              .offset(y:custom ? 0 : -stage.skyInset)
             if custom {
                 Button(action:inspect) {Color.clear.frame(width:width,height:hero-125).contentShape(Rectangle())}
@@ -448,21 +494,22 @@ struct GarageHero:View {
                     Button(action:appearance) {
                         Image(systemName:"photo.on.rectangle").frame(width:44,height:44).contentShape(Rectangle())
                     }.accessibilityLabel("更换背景").accessibilityIdentifier("garage.background")
-                    Divider().frame(height:15)
+                    Spacer(minLength:0)
                     if custom {
-                        Button(action:inspect){Image(systemName:"car.side").frame(width:44,height:44)}
+                        Button(action:inspect){Image(systemName:"car.side").frame(width:44,height:44).contentShape(Rectangle())}
                             .accessibilityLabel("查看车况")
                     } else {
                         angles
-                        Divider().frame(height:15)
+                        Spacer(minLength:0)
                         Button {annotated=false;viewer=true} label:{
                             Image(systemName:"arrow.up.left.and.arrow.down.right")
                                 .frame(width:44,height:44).contentShape(Rectangle())
                         }.accessibilityLabel("全屏赏车").accessibilityIdentifier("garage.viewer")
                     }
-                }.font(.system(size:16,weight:.medium)).padding(.horizontal,4).garageGlass()
-                    .frame(maxWidth:.infinity)
-            }.padding(.horizontal,inset).padding(.top,7).padding(.bottom,11)
+                }.font(.system(size:15,weight:.medium))
+                    .frame(maxWidth:460).foregroundStyle(ink)
+                    .shadow(color:dark ? .black.opacity(0.72):.white.opacity(0.86),radius:2,y:1)
+            }.padding(.horizontal,inset).padding(.top,7).padding(.bottom,12)
                 .frame(width:width,height:hero).buttonStyle(.plain)
         }.frame(width:width,height:hero,alignment:.topLeading)
         .onChange(of:store.isDemo){_,_ in annotated=false}
@@ -471,9 +518,9 @@ struct GarageHero:View {
         .fullScreenCover(isPresented:$viewer){GarageViewer(angle:$position,background:$background,store:store)}
     }
     private var quickStamp:String {
+        guard !store.isDemo else {return "演示 · 连接车辆"}
         if store.phoneNeedsLogin {return "重新登录"}
         if store.phoneLinked && !store.connected {return "直连已暂停"}
-        guard !store.isDemo else {return "演示 · 连接车辆"}
         guard store.connected else {return store.automatic ? "同步已断开":"连接车辆"}
         if store.syncing {return "读取中"}
         if store.syncError != nil {return "同步异常"}
@@ -488,7 +535,7 @@ struct GarageHero:View {
         HStack(spacing:6){
             Button(action:appearance){
                 HStack(spacing:5){
-                    Text("车主自制").font(.system(size:13,weight:.semibold)).fixedSize()
+                    Text("车主自制").font(.system(size:12,weight:.semibold)).fixedSize()
                     Text(store.vehicle.model).font(.system(size:16,weight:.semibold,design:.rounded))
                         .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.75)
                     Image(systemName:"chevron.down").font(.system(size:10,weight:.bold))
@@ -500,7 +547,7 @@ struct GarageHero:View {
                     Label(connectedNote ?? quickStamp,
                           systemImage:connectedNote != nil ? "checkmark.circle.fill":store.isDemo ? "play.circle":(store.latest != nil && store.stale ? "clock.badge.exclamationmark":"clock"))
                     .font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.horizontal,10).frame(height:38).garageGlass().frame(minHeight:44).contentShape(Rectangle())
+                    .frame(minHeight:44).contentShape(Rectangle()).foregroundStyle(ink)
                 }
             }.layoutPriority(1)
             .accessibilityHint("查看车辆上报时间和同步详情")
@@ -509,32 +556,14 @@ struct GarageHero:View {
                 Button {
                     if store.connected && !store.phoneNeedsLogin {Task {await store.refreshOwner()}} else {sync()}
                 } label:{
-                    Image(systemName:store.connected && !store.phoneNeedsLogin ? "arrow.clockwise":"link").frame(width:44,height:44).garageGlass()
+                    Image(systemName:store.connected && !store.phoneNeedsLogin ? "arrow.clockwise":"link").font(.system(size:16,weight:.medium)).frame(width:38,height:38).garageGlass().frame(width:44,height:44).contentShape(Rectangle())
                 }.disabled(store.syncing).accessibilityLabel(store.connected && !store.phoneNeedsLogin ? "刷新车况":"连接车辆")
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     private var summary:some View {
-        let car=store.latest
-        return HStack(alignment:.center,spacing:10) {
-            HStack(alignment:.firstTextBaseline,spacing:5) {
-                Text(car?.range.map{String(Int($0.rounded()))} ?? "—")
-                    .font(.system(size:min(59,width*0.14),weight:.medium,design:.rounded)).tracking(-1.5)
-                Text("km").font(.system(size:16,weight:.medium))
-                Text("表显").font(.system(size:12,weight:.medium))
-            }.accessibilityElement(children:.combine)
-            Spacer(minLength:0)
-            VStack(alignment:.trailing,spacing:6) {
-                Text(car?.batteryText ?? "—").font(.system(size:25,weight:.semibold,design:.rounded))
-                if let soc=car?.soc {
-                    ProgressView(value:min(1,max(0,soc/100)))
-                        .tint(soc<20 ? .orange:dark ? .mint:.teal).frame(width:72)
-                }
-            }.accessibilityElement(children:.ignore).accessibilityLabel("剩余电量")
-                .accessibilityValue(car?.batteryText ?? "未提供")
-        }.lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(ink).monospacedDigit()
-            .shadow(color:dark ? .black.opacity(0.65):.white.opacity(0.82),radius:4)
+        GarageReadout(car:store.latest,dark:dark).foregroundStyle(ink)
     }
     private func read(_ part:DuoPart) {
         if let inspectPart {inspectPart(part)}
@@ -558,15 +587,15 @@ struct GarageHero:View {
             } label:{
                 HStack(spacing:4) {
                     ForEach(0..<3,id:\.self){i in
-                        Capsule().fill(i==angle ? Color.primary:Color.secondary.opacity(0.50))
-                            .frame(width:i==angle ? 14:5,height:5)
+                        Capsule().fill(ink.opacity(i==angle ? 1:0.45))
+                            .frame(width:i==angle ? 16:5,height:5)
                     }
                 }.frame(width:46,height:44).contentShape(Rectangle())
             }.menuIndicator(.hidden).accessibilityLabel("车辆视角与胎压")
                 .accessibilityValue(["前侧","正侧","后侧"][angle]).accessibilityIdentifier("garage.labels")
             Button{move(1)}label:{Image(systemName:"chevron.right").frame(width:44,height:44).contentShape(Rectangle())}
                 .accessibilityLabel("下一视角").accessibilityIdentifier("garage.next")
-        }.font(.system(size:14,weight:.semibold))
+        }.font(.system(size:11,weight:.semibold))
     }
 }
 

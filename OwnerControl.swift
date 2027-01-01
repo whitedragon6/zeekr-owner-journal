@@ -301,16 +301,16 @@ struct OwnerControlSheet:View {
     }
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var accent:Color {action == .unlock || action == .horn || action == .sentryOff ? .orange:.accentColor}
-
     var body:some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing:16) {
-                    Image(systemName:action.symbol)
-                        .font(.system(size:30,weight:.medium)).foregroundStyle(accent)
-                        .frame(width:70,height:70).background(accent.opacity(0.12),in:Circle())
-                    Text(action.title).font(.title.bold())
+                VStack(alignment:.leading,spacing:16) {
+                    VStack(alignment:.leading,spacing:6) {
+                        Text(action.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        if !submitted,error==nil {
+                            Text(action.detail).font(.callout).fixedSize(horizontal:false,vertical:true)
+                        }
+                    }
                     if submitted {
                         if let sent=review?.climate {Text("已选 "+sent.caption).font(.headline)}
                         receipt
@@ -321,7 +321,8 @@ struct OwnerControlSheet:View {
                     } else {
                         ProgressView("正在核对车辆与停车状态").padding()
                     }
-                }.frame(maxWidth:460).frame(maxWidth:.infinity).padding(.horizontal,22).padding(.vertical,12)
+                }.frame(maxWidth:460,alignment:.leading).frame(maxWidth:.infinity)
+                    .padding(.horizontal,20).padding(.vertical,12)
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity)
             .background(Color(uiColor:.systemGroupedBackground).ignoresSafeArea())
@@ -336,7 +337,7 @@ struct OwnerControlSheet:View {
                 }
             }
         }
-        .presentationDetents(typeSize.isAccessibilitySize || action == .airOn ? [.large]:[.height(545),.large])
+        .presentationDetents(typeSize >= .xLarge || action == .airOn ? [.large]:[.height(444),.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor:.systemGroupedBackground))
         .interactiveDismissDisabled(submitted && relay.owner?.outcome == .verifying)
@@ -370,20 +371,31 @@ struct OwnerControlSheet:View {
         relay.stopAuthentication()
     }
 
+    private func reviewRow(_ title:String,_ value:String)->some View {
+        let layout=typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:3)):AnyLayout(HStackLayout(spacing:10))
+        return layout {
+            Text(title).foregroundStyle(.secondary)
+            if !typeSize.isAccessibilitySize {Spacer(minLength:0)}
+            Text(value).fontWeight(.semibold).layoutPriority(1)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+            .fixedSize(horizontal:false,vertical:true).accessibilityElement(children:.combine)
+    }
+
     @ViewBuilder private func confirmation(_ review:OwnerReview)->some View {
         VStack(spacing:10) {
-            LabeledContent(store.vehicle.model+" · 车架号末六位",value:review.suffix).privacySensitive()
+            reviewRow(store.vehicle.model+" · 车架号末六位",review.suffix).privacySensitive()
             Divider()
-            LabeledContent("上报时 P 挡 · 静止",value:review.report.formatted(date:.omitted,time:.standard))
+            reviewRow("上报时 P 挡 · 静止",review.report.formatted(date:.omitted,time:.standard))
             if let state=review.reportedState {
                 Divider()
-                LabeledContent("上报状态",value:state)
+                reviewRow("上报状态",state)
             }
         }.font(.subheadline).monospacedDigit().padding().background(.background,in:RoundedRectangle(cornerRadius:20))
         if action == .airOn {
             ClimateControls(choice:$choice)
         }
-        Text(action.detail).frame(maxWidth:.infinity,alignment:.leading).font(.callout)
+        Text("非官方直连。请核对车架号，确认车辆已停妥且账号有权限。")
+            .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let left=max(0,Int(ceil(review.expires.timeIntervalSince(tick.date))))
             let changed=store.revision != review.revision || store.matchedFrame?.at != review.report ||
@@ -393,6 +405,9 @@ struct OwnerControlSheet:View {
                     .buttonStyle(.bordered).accessibilityIdentifier("owner.recheck")
             } else {
                 VStack(spacing:10) {
+                    Label("请在 \(left) 秒内确认"+(relay.requiresVerification ? "":" · 未开启身份验证"),systemImage:"timer")
+                        .font(.footnote.weight(.medium)).monospacedDigit().fixedSize(horizontal:false,vertical:true).foregroundStyle(left<=10 ? Color.orange:.secondary)
+                        .accessibilityIdentifier("owner.validity")
                     Button {
                         guard !submitted,!relay.opening else {return}
                         let confirmed=review.choosing(choice)
@@ -402,18 +417,14 @@ struct OwnerControlSheet:View {
                     } label:{
                         Label(relay.requiresVerification ? (showsTouchID ? "用触控 ID 确认"+action.title:"确认"+action.title+"并验证身份"):"确认"+action.title,
                               systemImage:relay.requiresVerification ? (showsTouchID ? "touchid":"lock.shield.fill"):action.symbol)
-                            .font(.headline).frame(maxWidth:.infinity,minHeight:36)
+                            .font(.headline).multilineTextAlignment(.center)
+                            .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,minHeight:36)
                     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                         .tint(action == .unlock ? .red:Color.accentColor)
                         .accessibilityIdentifier("owner.confirm")
-                    Label("请在 \(left) 秒内确认"+(relay.requiresVerification ? "":" · 未开启身份验证"),systemImage:"timer")
-                        .font(.caption).monospacedDigit().foregroundStyle(left<=10 ? Color.orange:.secondary)
-                        .accessibilityIdentifier("owner.validity")
                 }
             }
         }
-        Text("非官方直连。请核对车架号，确认车辆已停妥且账号有权限。")
-            .font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private func unavailable(_ error:String)->some View {

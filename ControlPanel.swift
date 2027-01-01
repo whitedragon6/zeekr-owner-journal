@@ -608,17 +608,17 @@ private struct HomePress: ButtonStyle {
     }
 }
 
-private struct ControlGlass: ViewModifier {
+private struct ControlSurface: ViewModifier {
+    var floating=false
     @Environment(\.accessibilityReduceTransparency) private var opaque
     func body(content: Content) -> some View {
-        let shape=RoundedRectangle(cornerRadius:24,style:.continuous)
-        if opaque {
+        let shape=RoundedRectangle(cornerRadius:26,style:.continuous)
+        if !floating || opaque {
             content.background(Color(uiColor:.secondarySystemGroupedBackground),in:shape)
         } else if #available(iOS 26,*) {
-            content.glassEffect(.regular, in:shape)
+            content.glassEffect(.regular,in:shape)
         } else {
             content.background(.regularMaterial,in:shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.25),lineWidth:0.7))
         }
     }
 }
@@ -656,6 +656,7 @@ struct SentryBar:View {
     @ObservedObject var relay:ControlRelay
     var compact=false
     var inline=false
+    var embedded=false
     @State private var prompt=ControlRequest()
     @Environment(\.dynamicTypeSize) private var size
 
@@ -672,11 +673,11 @@ struct SentryBar:View {
                     Text(inline ? (target ? "开":"关") : (target ? "开启":"关闭")).font(.subheadline.weight(active ? .semibold:.medium))
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .frame(minWidth:inline ? 44:52,minHeight:44)
-                        .foregroundStyle(active ? Color(red:0,green:0.35,blue:0.76):Color.primary)
+                        .foregroundStyle(active ? Color.primary:Color.secondary)
                         .background {
                             if active {
-                                Capsule().fill(.white)
-                                    .padding(.vertical,3).shadow(color:.black.opacity(0.09),radius:2,y:1)
+                                Capsule().fill(Color(uiColor:.secondarySystemGroupedBackground))
+                                    .padding(.vertical,3).shadow(color:.black.opacity(0.12),radius:2,y:1)
                             }
                         }.contentShape(Capsule())
                 }.buttonStyle(HomePress(reported:active))
@@ -685,7 +686,7 @@ struct SentryBar:View {
                 .accessibilityIdentifier("control."+item.id)
                 .disabled(active || store.roadSignal || relay.opening || reading.phase == .waiting)
             }
-        }.padding(.horizontal,3).background(.primary.opacity(0.065),in:Capsule())
+        }.padding(.horizontal,3).background(Color(uiColor:.tertiarySystemFill),in:Capsule())
     }
 
     private func strip(_ reading:SentryReading)->some View {
@@ -729,7 +730,8 @@ struct SentryBar:View {
                             .fixedSize(horizontal:false,vertical:true)
                     }
                 }
-                .padding(.horizontal,14).padding(.vertical,compact ? 7:13).modifier(ControlGlass())
+                .padding(.horizontal,14).padding(.vertical,compact ? 8:13)
+                .background { if !embedded { Color.clear.modifier(ControlSurface()) } }
             }
         }.modifier(ControlPrompt(relay:relay,store:store,prompt:$prompt))
     }
@@ -774,6 +776,7 @@ private struct VehicleCommandPair:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var thumb
     @AppStorage(OwnerClimate.key) private var climateDefault=OwnerClimate.original.rawValue
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var distinguish
     private var air:Bool {first == .airOn || first == .airOff}
 
     private func choices(_ active:CarAction?)->some View {
@@ -784,16 +787,25 @@ private struct VehicleCommandPair:View {
                     Image(systemName:item.symbol)
                         .font(.system(size:compact ? 20:21,weight:.medium))
                         .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(current ? Color(red:0,green:0.35,blue:0.76):Color.primary.opacity(0.80))
-                        .frame(minWidth:44,maxWidth:.infinity,minHeight:44)
+                        .foregroundStyle(current ? Color.white:Color.primary.opacity(0.86))
+                        .frame(width:44,height:44)
                         .background {
                             if current {
-                                Capsule().fill(.white)
-                                    .shadow(color:.black.opacity(0.12),radius:2,y:1)
+                                Circle().fill(Color(uiColor:.systemBlue))
                                     .matchedGeometryEffect(id:"report",in:thumb)
-                                    .padding(3)
+                            } else {
+                                Circle().fill(.primary.opacity(scheme == .dark ? 0.13:0.055))
                             }
-                        }.contentShape(Rectangle())
+                        }
+                        .overlay(alignment:.topTrailing) {
+                            if current && distinguish {
+                                Image(systemName:"checkmark.circle.fill").symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white,.black).font(.caption)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(minWidth:44,maxWidth:.infinity,minHeight:44)
+                        .contentShape(Rectangle())
                 }.buttonStyle(HomePress())
                     .accessibilityIdentifier((compact ? "garage.action.":"control.")+item.id)
                     .accessibilityLabel(item.label)
@@ -804,8 +816,6 @@ private struct VehicleCommandPair:View {
             }
         }
         .animation(reduceMotion ? nil:.snappy(duration:0.24),value:active)
-        .background(scheme == .dark ? Color.black.opacity(0.20):Color.black.opacity(0.055),in:Capsule())
-        .overlay { if active==nil { Rectangle().fill(.secondary.opacity(0.24)).frame(width:1,height:16).allowsHitTesting(false) } }
     }
 
     private func pair(at now:Date)->some View {
@@ -820,16 +830,17 @@ private struct VehicleCommandPair:View {
             return value.on ? .airOn:.airOff
         }()
         let caption:String = {
-            if waiting {return "待上报"}
+            if waiting {return compact ? (air ? "空调 · 待上报":"车锁 · 待上报"):"待上报"}
             if air {
                 if compact,let temp=signals.cabin {
                     return "车内 "+temp.formatted(.number.precision(.fractionLength(0...1)))+"°"
                 }
-                return status.map{$0 == .airOn ? "已开启":"已关闭"} ?? "待确认"
+                let state=status.map{$0 == .airOn ? "已开启":"已关闭"} ?? "待确认"
+                return compact ? "空调 · "+state:state
             }
             if let status {return status == .lock ? "已上锁":"未上锁"}
             if stale,let locked=signals.locked {return locked ? "上次已锁":"上次未锁"}
-            return signals.lockInferred ? "推测已锁":"待确认"
+            return signals.lockInferred ? "推测已锁":(compact ? "车锁 · 待确认":"待确认")
         }()
         let title=air ? "空调":"车锁"
         let layout=compact || size.isAccessibilitySize
@@ -837,14 +848,15 @@ private struct VehicleCommandPair:View {
             : AnyLayout(HStackLayout(spacing:12))
         return layout {
             if compact {
-                HStack(spacing:6) {
-                    Text(title).font(.subheadline.weight(.semibold))
-                    Text(caption).font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(scheme == .dark ? 0.85:0.67))
-                }.lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
-                    .frame(maxWidth:.infinity,maxHeight:.infinity).accessibilityElement(children:.combine)
+                choices(status)
+                Text(caption)
+                    .font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.82))
+                    .lineLimit(1).minimumScaleFactor(0.8).monospacedDigit()
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .accessibilityLabel(title+"，"+caption)
             } else {
                 VStack(alignment:.leading,spacing:4) {
-                    Text(air ? "远程空调":title).font(.headline)
+                    Text(air ? "远程空调":title).font(.body.weight(.semibold))
                     Text(caption).font(.subheadline).foregroundStyle(.secondary)
                     if air {
                         Text("预设 "+(OwnerClimate(rawValue:climateDefault) ?? .original).caption)
@@ -852,8 +864,8 @@ private struct VehicleCommandPair:View {
                             .accessibilityHint("确认时可调")
                     }
                 }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+                choices(status).frame(maxWidth:size.isAccessibilitySize ? .infinity:120)
             }
-            choices(status).frame(maxWidth:compact || size.isAccessibilitySize ? .infinity:148)
         }
     }
     var body:some View {
@@ -870,10 +882,7 @@ struct HomeControls:View {
     @State private var editing=false
     @State private var home=HomeActions(ids:UserDefaults.standard.stringArray(forKey:"garage.actions") ?? [])
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var scheme
-    private var dark: Bool { scheme == .dark }
-    private var blue: Color { dark ? Color(red:0.47,green:0.83,blue:1) : Color(red:0.01,green:0.38,blue:0.76) }
-    private var keyHeight: CGFloat { floating ? 92 : 96 }
+    private var keyHeight: CGFloat { floating ? 100 : 88 }
 
     private func edit() { editing=true }
 
@@ -892,14 +901,16 @@ struct HomeControls:View {
     private func single(_ item: CarAction, large: Bool = false) -> some View {
         key(item) { ready in
             VStack(spacing:0) {
-                Text(item.compactLabel).font(.footnote.weight(.semibold)).multilineTextAlignment(.center)
+                Image(systemName:item.symbol).font(.system(size:20,weight:.medium))
+                    .symbolRenderingMode(.monochrome).foregroundStyle(.primary.opacity(0.84))
+                    .frame(width:44,height:44)
+                    .background(Color(uiColor:.tertiarySystemFill),in:Circle())
+                Text(item.compactLabel)
+                    .font(large ? .footnote.weight(.semibold):.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.82)).multilineTextAlignment(.center)
                     .lineLimit(large || item.compactLabel.count > 4 ? 2:1).minimumScaleFactor(0.74)
                     .frame(minHeight:large ? 36:nil,maxHeight:large ? nil:.infinity)
-                Image(systemName:item.symbol).font(.system(size:item == .horn ? 19:21,weight:.medium))
-                    .symbolRenderingMode(.monochrome).foregroundStyle(blue)
-                    .frame(width:44,height:44)
-                    .background {if item == .horn {Circle().fill(blue.opacity(0.12))}}
-            }.padding(.horizontal,3).padding(.vertical,large ? 8:0)
+            }.padding(.horizontal,1).padding(.vertical,large ? 8:0)
                 .frame(maxWidth:.infinity,minHeight:large ? 100 : keyHeight-12)
                 .overlay(alignment:.topTrailing) {
                     if item.needsHomeShortcut {
@@ -911,17 +922,15 @@ struct HomeControls:View {
         }
     }
 
-    private var more: some View {
-        Menu {
-            Button(action:openAll) {Label("全部车控",systemImage:"square.grid.2x2")}
-                .accessibilityIdentifier("garage.controls")
-            Button(action:edit) {Label("编辑常用车控",systemImage:"slider.horizontal.3")}
-                .accessibilityIdentifier("garage.edit")
-        } label:{
-            Image(systemName:"ellipsis").font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                .frame(width:44,height:44).contentShape(Circle()).background(.primary.opacity(0.07),in:Circle())
-        }.menuIndicator(.hidden).buttonStyle(.plain)
-            .accessibilityLabel("全部车控与编辑").accessibilityIdentifier("garage.more")
+    private var more:some View {
+        VStack(spacing:0) {
+            Button(action:openAll) {
+                Image(systemName:"square.grid.2x2").frame(width:44,height:44).contentShape(Rectangle())
+            }.accessibilityLabel("全部车控").accessibilityIdentifier("garage.controls")
+            Button(action:edit) {
+                Image(systemName:"slider.horizontal.3").frame(width:44,height:44).contentShape(Rectangle())
+            }.accessibilityLabel("编辑常用车控").accessibilityIdentifier("garage.edit")
+        }.font(.body.weight(.medium)).buttonStyle(.plain)
     }
 
     private func heading(narrow:Bool=false) -> some View {
@@ -942,27 +951,33 @@ struct HomeControls:View {
                     HStack(spacing:4){Text("全部车控");Image(systemName:"chevron.right").font(.caption.bold())}
                         .font(.subheadline.weight(.medium)).frame(minHeight:44).contentShape(Rectangle())
                 }
-            }.accessibilityLabel("车辆控制").accessibilityIdentifier("garage.controls")
+            }.foregroundStyle(.tint).accessibilityLabel("车辆控制").accessibilityIdentifier("garage.controls")
         }.buttonStyle(.plain)
     }
 
     private func deck(width: CGFloat) -> some View {
         let clusters = HomeCluster.layout(home.actions)
-        let gap: CGFloat = floating ? 10:8
-        let room = width - 16 - (floating ? 44+gap : 0) - CGFloat(clusters.count-1)*gap
-        let unit = max(48, room / CGFloat(home.actions.count))
+        let gap:CGFloat = floating ? 8:6
+        let room = width - 20 - (floating ? 44+gap : 0) - CGFloat(clusters.count-1)*gap
+        let unit = max(46, room / CGFloat(home.actions.count))
         return HStack(spacing:gap) {
             ForEach(clusters) { group in
                 if let second = group.second {
                     VehicleCommandPair(first:group.first,second:second,store:store,relay:relay,compact:true) {
                         prompt.begin($0,relay:relay,store:store)
                     }.frame(width:unit*2)
+                    .overlay(alignment:.trailing) {
+                        if group.id != clusters.last?.id {
+                            Rectangle().fill(Color(uiColor:.separator)).frame(width:0.5,height:26)
+                                .offset(x:gap/2,y:-8).allowsHitTesting(false)
+                        }
+                    }
                 } else {
                     single(group.first).frame(width:unit)
                 }
             }
             if floating {more}
-        }.padding(.horizontal,8).padding(.vertical,6)
+        }.padding(.horizontal,10).padding(.top,floating ? 6:12).padding(.bottom,floating ? 6:0)
     }
 
     @ViewBuilder private var controls:some View {
@@ -970,18 +985,18 @@ struct HomeControls:View {
             if floating {
                 ScrollView(.horizontal) {
                     HStack(spacing:10) {
-                        ForEach(home.actions){item in single(item,large:true).frame(width:128).modifier(ControlGlass())}
+                        ForEach(home.actions){item in single(item,large:true).frame(width:128).modifier(ControlSurface(floating:true))}
                         more
                     }
                 }
             } else {
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:125),spacing:9)],spacing:9) {
-                    ForEach(home.actions){item in single(item,large:true).modifier(ControlGlass())}
+                    ForEach(home.actions){item in single(item,large:true).modifier(ControlSurface())}
                 }
             }
         } else {
             GeometryReader { geo in
-                if geo.size.width < (floating ? 370 : 308) {
+                if geo.size.width < (floating ? 350 : 304) {
                     ScrollView(.horizontal) {deck(width:geo.size.width)}.scrollIndicators(.hidden)
                 } else {
                     deck(width:geo.size.width)
@@ -994,20 +1009,20 @@ struct HomeControls:View {
         VStack(spacing: floating ? 6:4) {
             if floating {
                 if typeSize.isAccessibilitySize {controls}
-                else {controls.modifier(ControlGlass())}
+                else {controls.modifier(ControlSurface(floating:true))}
             } else if typeSize >= .xxLarge {
                 heading().padding(.horizontal,4)
                 if typeSize.isAccessibilitySize {controls}
-                else {controls.modifier(ControlGlass())}
+                else {controls.modifier(ControlSurface())}
                 SentryBar(store:store,relay:relay,compact:true)
             } else {
-                VStack(spacing:4) {
+                VStack(spacing:0) {
                     controls
-                    Divider().padding(.horizontal,12)
+                    Divider().padding(.horizontal,16)
                     GeometryReader { geo in
                         heading(narrow:geo.size.width<320)
-                    }.frame(height:44).padding(.horizontal,14).padding(.bottom,6)
-                }.modifier(ControlGlass())
+                    }.frame(height:44).padding(.horizontal,14).padding(.vertical,4)
+                }.modifier(ControlSurface())
             }
             if store.roadSignal || relay.hasMessage {
                 VStack(alignment:.leading,spacing:5) {
@@ -1094,17 +1109,21 @@ struct ControlPanel: View {
                 let wide = geo.size.width >= 604
                 if !shortcuts {
                     ScrollView {
-                        VStack(spacing:16) {
-                            summary
+                        VStack(spacing:14) {
+                            summary.frame(maxWidth:480)
                             if wide {
                                 HStack(alignment:.top,spacing:16) {
-                                    OwnerVehicleCard(store:store,wide:true){request(.status)}
+                                    VStack(spacing:14) {
+                                        OwnerVehicleCard(store:store,wide:true){request(.status)}
+                                        verification
+                                    }.frame(maxWidth:.infinity)
                                     VStack(spacing:14){nativeControls;SentryBar(store:store,relay:relay)}.frame(maxWidth:.infinity)
                                 }
                             } else {
-                                OwnerVehicleCard(store:store,wide:false){request(.status)}
+                                vehicleRow
                                 nativeControls
                                 SentryBar(store:store,relay:relay)
+                                verification
                             }
                             if !store.isDemo {
                                 Text("非官方直连 · 每次操作均需核车确认")
@@ -1159,17 +1178,8 @@ struct ControlPanel: View {
                 Text("App 内").tag(false)
                 Text("系统快捷指令 ↗").tag(true)
             }.pickerStyle(.segmented).disabled(relay.opening)
-            if !shortcuts {
-                Toggle("车控前验证身份",isOn:Binding(get:{relay.requiresVerification},set:relay.setVerification))
-                    .font(.subheadline.weight(.medium)).frame(minHeight:44)
-                    .disabled(relay.opening).accessibilityIdentifier("control.verification")
-                Text(relay.verificationNotice ?? (relay.requiresVerification
-                    ? "每次确认车控或关闭此开关时，需使用指纹、面容或设备密码。"
-                    : "任何使用这台已解锁手机的人都能确认车控，包括解锁车辆。"))
-                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            }
             if shortcuts {
-                Text("已关联 \(configured)/\(CarAction.all.count) 项。确认后跳转快捷指令，请先核对极氪 App 当前车辆。")
+                Text("已关联 \(configured)/\(CarAction.all.count) 项。跳转前请核对极氪 App 当前车辆。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if store.isDemo {
@@ -1179,15 +1189,49 @@ struct ControlPanel: View {
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
+    private var vehicleRow:some View {
+        TimelineView(.periodic(from:.now,by:10)) { tick in
+            let cabin=DuoSignals(store:store,now:tick.date).cabin
+            Button {request(.status)} label:{
+                HStack(spacing:10) {
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(store.vehicle.model).font(.headline)
+                        Text(store.syncHint).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength:0)
+                    if let cabin {
+                        Text("车内 "+cabin.formatted(.number.precision(.fractionLength(0...1)))+"°")
+                            .font(.subheadline.weight(.medium)).monospacedDigit()
+                    }
+                    Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }.frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.horizontal,8)
+                .accessibilityHint("查看车况中心").accessibilityIdentifier("owner.car")
+        }
+    }
+    private var verification:some View {
+        VStack(alignment:.leading,spacing:3) {
+            Toggle("车控前验证身份",isOn:Binding(get:{relay.requiresVerification},set:relay.setVerification))
+                .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                .disabled(relay.opening).accessibilityIdentifier("control.verification")
+            if let notice=relay.verificationNotice {
+                Text(notice).font(.footnote).foregroundStyle(.orange)
+            }
+            Text(relay.requiresVerification
+                ? "每次车控或关闭此开关都需指纹、面容或设备密码。"
+                : "拿到已解锁手机的人也能控车，包括解锁车辆。")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }.padding(.horizontal,8)
+    }
     private var nativeControls:some View {
-        VStack(spacing:15) {
+        VStack(spacing:12) {
             VehicleCommandPair(first:.airOn,second:.airOff,store:store,relay:relay,select:request)
             Divider()
             VehicleCommandPair(first:.lock,second:.unlock,store:store,relay:relay,select:request)
             Divider()
             key(.horn,"鸣笛寻车","speaker.wave.2.fill")
-            Text(store.roadSignal ? "车辆信号异常或仍在挡，请停妥并等待新上报。":"解锁前请到车旁，鸣笛前留意周围。")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(store.roadSignal ? "车辆信号异常或仍在挡，请停妥并等待新上报。":"解锁请到车旁，鸣笛请留意周围。")
+                .font(.caption).foregroundStyle(store.roadSignal ? Color.orange:Color.secondary)
         }.controlCard()
     }
     private var access:some View{
@@ -1235,17 +1279,17 @@ struct ControlPanel: View {
                 Label(store.matchedFrame?.powerLabel ?? "插枪与充电状态待确认",systemImage:"powerplug")
                     .font(.subheadline.weight(.medium))
             }
-            Text("仅供参考，操作前请在极氪确认目标车辆、充电条件和费用。").font(.caption).foregroundStyle(.secondary)
+            Text("操作前请在极氪核对车辆、充电条件和费用。").font(.caption).foregroundStyle(.secondary)
         }.controlCard()
     }
     private var protection:some View{
         VStack(alignment:.leading,spacing:12){
             TimelineView(.everyMinute) { tick in SentryIndicator(reading:store.sentryReading(at:tick.date)) }
-            Text("以下操作会打开已关联的系统快捷指令。").font(.caption).foregroundStyle(.secondary)
+            Text("哨兵开关将打开系统快捷指令。").font(.caption).foregroundStyle(.secondary)
             pair(.sentryOn,.sentryOff)
             Divider()
             Button {request(.status)} label:{
-                Label("车况中心",systemImage:"car.side").frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:40)
+                Label("车况中心",systemImage:"car.side").frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:44)
             }
             Button {prompt.begin(.status,relay:relay,store:store,official:true)}label:{
                 HStack{
@@ -1253,7 +1297,7 @@ struct ControlPanel: View {
                     Text("通过极氪快捷指令查询")
                     Spacer()
                     Image(systemName:relay.marked(.status) ? "arrow.up.right":"plus.circle")
-                }.font(.subheadline.weight(.semibold)).frame(minHeight:40)
+                }.font(.subheadline.weight(.semibold)).frame(minHeight:44)
             }.accessibilityIdentifier("control.status")
         }.controlCard()
     }
@@ -1261,10 +1305,10 @@ struct ControlPanel: View {
         VStack(alignment:.leading,spacing:10){
             Button {managing=true} label: {
                 HStack{Label("管理快捷指令",systemImage:"slider.horizontal.3");Spacer();Image(systemName:"chevron.right")}
-                    .font(.headline).frame(minHeight:36)
+                    .font(.headline).frame(minHeight:44)
             }
             .disabled(store.isDemo)
-            Text("请保留指令中的可取消提醒，并在运行前核对车辆。若提示找不到指令，请在系统「快捷指令」里搜索「极氪车主手记」，检查 iCloud 同步。")
+            Text("保留可取消提醒，运行前核车。找不到指令时，请在「快捷指令」中搜索「极氪车主手记」，检查 iCloud 同步。")
                 .font(.footnote).foregroundStyle(.secondary)
         }.controlCard()
     }
@@ -1278,12 +1322,18 @@ struct ControlPanel: View {
         let native = !shortcuts && OwnerAction(rawValue:item.id) != nil
         let marked=native || relay.marked(item)
         return Button{request(item)} label:{
-            HStack(spacing:5){
+            let label=HStack(spacing:5){
                 if let icon{ Image(systemName:icon) }
                 Text(name)
                 if !marked {Image(systemName:"plus.circle").font(.caption)}
             }.font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.82)
-                .frame(maxWidth:.infinity,minHeight:45).controlGlass(marked)
+                .frame(maxWidth:.infinity,minHeight:45)
+            if native {
+                label.controlGlass(marked)
+            } else {
+                label.background((marked ? accent:Color.secondary).opacity(0.09),in:Capsule())
+                    .contentShape(Capsule())
+            }
         }
         .buttonStyle(.plain).foregroundStyle(marked ? accent:Color.primary)
         .accessibilityLabel(item.label).accessibilityValue(native ? (relay.requiresVerification ? "App 内执行，需验证身份":"App 内执行，需核车确认"):marked ? item.hint:"配置快捷指令")
